@@ -811,7 +811,7 @@ class TestDuo(unittest.TestCase):
     def test_git_flow(self):
         import subprocess as sp, shutil
         if not shutil.which("git"):self.skipTest("git missing")
-        g=lambda cwd,*a:sp.run(["git",*a],cwd=cwd,check=True,capture_output=True,text=True).stdout.strip()
+        g=lambda cwd,*a:sp.run(["git",*a],cwd=cwd,check=True,capture_output=True,encoding="utf-8").stdout.strip()
         origin=self.r/"origin.git"
         g(self.r,"init","-q","--bare","-b","main",str(origin))
         g(self.proj,"init","-q","-b","main")
