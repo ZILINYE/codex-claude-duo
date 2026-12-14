@@ -139,10 +139,14 @@ Codex 登录过期用 duo login codex。其他阶段中断可查看工作副本�
 `duo api` 使用 UTF-8，每次只向标准输出写一行 JSON。成功退出码为 0，失败返回 `{"error":"原因"}`，退出码为 2。
 
 - `duo api version` 返回 `{"api":1}`。
+- `duo api doctor` 执行与 `doctor` 相同的检查，不安装、不登录。返回 `ok`、逐行收集的输出 `lines` 和 `error`。检查通过时 `error` 为 `null`，失败时 `ok` 为 `false`，`error` 给出原因，`lines` 保留已输出的内容。
+- `duo api init <项目>` 与 `init` 一样初始化项目，静默返回 `{"ok":true,"check":null}`。识别出验收命令时，`check` 为命令参数数组。
 - `duo api config-get <项目>` 返回 `project`、`initialized`、`config` 和 `task`。配置补齐默认值，保留相对路径。未初始化时返回默认配置和空任务。任务文件不存在或位于 `.duo` 外时，任务也为空。
 - `duo api config-set <项目>` 从标准输入读取 `{"config":{"task_file":"TASK.md","rounds":3},"task":"更新文档"}` 这样的 JSON 对象。可直接传回上一步的 `config`。命令按需创建 `.duo`，保存配置并返回 `{"ok":true}`。非空任务仅写入 `.duo` 内，换行从 CRLF 转为 LF。空任务保留原文件。
 - `duo api runs [--project <项目>] [--limit N]` 按时间倒序返回数组，先筛选项目再限制条数。每项包含 `id`、`state`、`project`、`round`、`rounds`、`tokens` 和 `files`。
 - `duo api run-detail <运行ID|last>` 返回上述字段和最新一轮的 `review` 与 `diff`，缺失时分别为 `null` 和 `[]`。`last` 指最近一次运行。
+- `duo api status <运行ID|last>` 返回 `runs` 的单条摘要，并在 `status` 中附上 `status.json` 的原始内容。文件不存在时为 `null`。
+- `duo api events <运行ID|last> [--after N]` 返回 `events.jsonl` 第 N 行之后的事件数组 `events` 和已读总行数 `next`。N 默认为 0，不能为负数。解析失败的行跳过但计数。文件不存在时返回 `{"events":[],"next":0}`。下次查询可将 `next` 传给 `--after`。
 
 ## 6　范围与隐私
 

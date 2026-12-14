@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Duo — one stage, two independent CLIs. Python 3.10+, no pip dependencies."""
 import argparse
+from contextlib import redirect_stdout
 import datetime as dt
 import difflib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -236,6 +238,8 @@ def python_interpreter(configured=None):
     for name in ("python3","python"):
         path=shutil.which(name)
         if path:
+            if WIN and "/microsoft/windowsapps/" in path.replace("\\","/").lower() and Path(path).stat().st_size==0:
+                continue
             return [path]
     if WIN and shutil.which("py"):
         return ["py","-3"]
@@ -438,12 +442,19 @@ def ready(install=False, login=False, check=True):
         with tempfile.TemporaryDirectory(dir=ROOT) as d:
             if FROZEN:
                 cmd=sandbox(c)+[sys.executable,"api","version"]
-                expected=__version__
             else:
                 cmd=sandbox(c)+[sys.executable,"-I","-B","-c","print('duo-ok')"]
-                expected="duo-ok"
             _,out,_=call(cmd,d,60,logfile=ROOT/"sandbox.log",test=True)
-            require(expected in out,"沙盒自检失败。")
+            if FROZEN:
+                try:
+                    version=json.loads(out)
+                except ValueError as ex:
+                    raise Stop("沙盒自检失败。") from ex
+                ok=(isinstance(version,dict) and type(version.get("api")) is int
+                    and version["api"]==1 and version.get("frozen") is True)
+            else:
+                ok="duo-ok" in out
+            require(ok,"沙盒自检失败。")
         log("独立验收沙盒可用"+("（Windows 沙盒 "+" ".join(codex_overrides()[1::2])+"）" if WIN else ""))
     return c,a
 
@@ -602,7 +613,7 @@ def run_dirs():
     runs=ROOT/"runs"
     return sorted(p for p in runs.iterdir() if p.is_dir() and RUNID.fullmatch(p.name)) if runs.is_dir() else []
 
-def run_summary(run):
+def run_summary(run,*,status=...):
     def record(name):
         try:
             value=read(run/name)
@@ -610,7 +621,9 @@ def run_summary(run):
         except (OSError,ValueError):
             return {}
     receipt=record("receipt.json")
-    st=record("status.json")
+    st=record("status.json") if status is ... else status
+    if not isinstance(st,dict):
+        st={}
     pending=record("pending.json")
     args=pending.get("args")
     if not isinstance(args,dict):
@@ -703,6 +716,7 @@ def init_project(project):
     log("已创建",d/"config.json","和",task)
     log("验收命令",json.dumps(check,ensure_ascii=False) if check else "未识别。请在 config.json 填写 check，或把 review_only 设为 true。")
     log(f'下一步：编辑 TASK.md、核对 check 与 only，然后运行 duo run "{project}"')
+    return check
 
 def validate_config(project,cfg):
     require(isinstance(cfg,dict),"配置文件应为 JSON 对象 "+str(project/".duo"/"config.json"))
@@ -988,9 +1002,50 @@ def api_runs(project,limit):
         rows.append(info)
     return rows
 
-def api_run_detail(key):
+def api_run(key):
     run=find_run(key)
     require(run.is_dir(),"运行 ID 不存在 "+key)
+    return run
+
+def api_status(key):
+    run=api_run(key)
+    path=run/"status.json"
+    status=read(path) if path.is_file() else None
+    return dict(run_summary(run,status=status),status=status)
+
+def api_events(key,after=0):
+    def invalid_constant(value):
+        # json.loads otherwise accepts NaN and infinities, which the API cannot emit.
+        raise ValueError(value)
+
+    require(after>=0,"--after 不能为负数。")
+    path=api_run(key)/"events.jsonl"
+    events=[]
+    count=0
+    if path.is_file():
+        with path.open("rb") as stream:
+            for count,line in enumerate(stream,1):
+                if count<=after:
+                    continue
+                try:
+                    events.append(json.loads(line,parse_constant=invalid_constant))
+                except ValueError:
+                    continue
+    return {"events":events,"next":count}
+
+def api_doctor():
+    output=io.StringIO()
+    error=None
+    try:
+        with redirect_stdout(output):
+            prepare_environment()
+            doctor()
+    except (Stop,OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,KeyboardInterrupt) as ex:
+        error=str(ex) or "用户中断"
+    return {"ok":error is None,"lines":output.getvalue().splitlines(),"error":error}
+
+def api_run_detail(key):
+    run=api_run(key)
     info=run_summary(run)
     number=info["round"]
     if type(number) is not int or number<=0:
@@ -1009,10 +1064,20 @@ class ApiParser(argparse.ArgumentParser):
 def api_command(args):
     if args.command=="version":
         return {"api":1,"version":__version__,"frozen":FROZEN}
+    if args.command=="doctor":
+        return api_doctor()
+    if args.command=="init":
+        with redirect_stdout(io.StringIO()):
+            check=init_project(args.project)
+        return {"ok":True,"check":check}
     if args.command=="runs":
         return api_runs(args.project,args.limit)
     if args.command=="run-detail":
         return api_run_detail(args.id)
+    if args.command=="status":
+        return api_status(args.id)
+    if args.command=="events":
+        return api_events(args.id,args.after)
     project=args.project.expanduser().resolve()
     require(project.is_dir(),"项目目录不存在 "+str(project))
     return api_config_get(project) if args.command=="config-get" else api_config_set(project)
@@ -1024,12 +1089,17 @@ def build_parser(parser_class=argparse.ArgumentParser):
     api=sub.add_parser("api",add_help=False,help="供图形界面调用的 JSON 接口")
     commands=api.add_subparsers(dest="command",required=True)
     commands.add_parser("version",add_help=False)
-    for name in ("config-get","config-set"):
+    commands.add_parser("doctor",add_help=False)
+    for name in ("config-get","config-set","init"):
         commands.add_parser(name,add_help=False).add_argument("project",type=Path)
     runs=commands.add_parser("runs",add_help=False)
     runs.add_argument("--project",type=Path)
     runs.add_argument("--limit",type=int)
-    commands.add_parser("run-detail",add_help=False).add_argument("id")
+    for name in ("run-detail","status","events"):
+        cmd=commands.add_parser(name,add_help=False)
+        cmd.add_argument("id")
+        if name=="events":
+            cmd.add_argument("--after",type=int,default=0)
     setup=sub.add_parser("setup",help="补装缺失的 CLI、创建 duo 命令并检查登录")
     setup.add_argument("--login",action="store_true",help="缺少登录时启动官方交互登录")
     sub.add_parser("doctor",help="只执行环境检查，无模型调用")
@@ -1076,15 +1146,7 @@ def api_main():
         sys.exit(2)
     print(line)
 
-def main():
-    os.umask(0o077)
-    if sys.argv[1:2]==["api"]:
-        return api_main()
-    check_python()
-    for stream in (sys.stdout,sys.stderr):
-        if hasattr(stream,"reconfigure"):
-            stream.reconfigure(errors="backslashreplace")
-    args=build_parser().parse_args()
+def prepare_environment():
     ROOT.mkdir(exist_ok=True,parents=True,mode=0o700)
     # Prefer private installs; also find native user-level installs in non-login shells.
     paths=[str(TOOLS/"node_modules/.bin"),str(Path.home()/".local/bin")]
@@ -1096,11 +1158,25 @@ def main():
             paths.append(str(Path(os.environ["LOCALAPPDATA"])/"Programs/OpenAI/Codex/bin"))
     paths.extend(x for x in os.environ.get("PATH","").split(os.pathsep) if os.path.isabs(x))
     os.environ["PATH"]=os.pathsep.join(paths)
+
+def doctor(install=False,login=False):
+    ready(install,login)
+    log("环境就绪。状态目录",ROOT)
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:2]==["api"]:
+        return api_main()
+    check_python()
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,"reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    args=build_parser().parse_args()
+    prepare_environment()
     if args.action in ("doctor","setup"):
         if args.action=="setup":
             install_shim()  # first, so `duo login` etc. work even if a later step stops
-        ready(args.action=="setup",getattr(args,"login",False))
-        log("环境就绪。状态目录",ROOT)
+        doctor(args.action=="setup",getattr(args,"login",False))
     elif args.action=="login":
         entry=command(args.cli)
         require(entry,"请先运行 setup。")

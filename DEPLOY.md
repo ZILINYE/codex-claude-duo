@@ -59,7 +59,7 @@ duo doctor
 
 ## 3. 验证工具
 
-**离线验证**　先运行 32 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
+**离线验证**　先运行 54 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
 
 ```sh
 python3 -B test_duo.py -q
