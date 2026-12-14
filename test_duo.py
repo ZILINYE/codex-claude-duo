@@ -549,4 +549,128 @@ class TestDuo(unittest.TestCase):
         self.assertEqual(self.api("version"),{"api":1,"version":"1.2.0","frozen":True})
         self.assertFalse(duo.ROOT.exists())
 
+    def test_api_status(self):
+        run=duo.ROOT/"runs/20261214-120000-aaaaaaaa"
+        run.mkdir(parents=True)
+        duo.save(run/"meta.json",{"project":str(self.proj)})
+        self.assertEqual(self.api("status",run.name),dict(duo.run_summary(run),status=None))
+        status=dict(state="failed",round=2,rounds=4,reason="审查中断",extra={"key":[1,2]})
+        duo.save(run/"status.json",status)
+        self.assertEqual(self.api("status","last"),dict(duo.run_summary(run),status=status))
+
+    def test_api_status_errors(self):
+        run=duo.ROOT/"runs/20261214-120000-aaaaaaaa"
+        for key in ("last",run.name,"../x"):
+            self.api("status",key,code=2)
+        run.mkdir(parents=True)
+        (run/"status.json").write_text("{",encoding="utf-8")
+        self.api("status",run.name,code=2)
+
+    def test_api_events(self):
+        run=duo.ROOT/"runs/20261214-120000-aaaaaaaa"
+        run.mkdir(parents=True)
+        self.assertEqual(self.api("events","last"),{"events":[],"next":0})
+        path=run/"events.jsonl"
+        path.write_text('{"kind":"开始"}\n{\n\nNaN\n{"kind":"完成"}\nbad',encoding="utf-8")
+        first,last={"kind":"开始"},{"kind":"完成"}
+        self.assertEqual(self.api("events",run.name),{"events":[first,last],"next":6})
+        self.assertEqual(self.api("events","last","--after",4),{"events":[last],"next":6})
+        for n in (6,10):
+            self.assertEqual(self.api("events","last","--after",n),{"events":[],"next":6})
+
+    def test_api_events_errors(self):
+        run=duo.ROOT/"runs/20261214-120000-aaaaaaaa"
+        for key in ("last",run.name,"../x"):
+            self.api("events",key,code=2)
+        run.mkdir(parents=True)
+        for n in (-1,"abc"):
+            self.api("events","last","--after",n,code=2)
+
+    @contextlib.contextmanager
+    def mock_checks(self,sandbox_output="duo-ok",signed_in=True):
+        def respond(cmd,*args,**kw):
+            if "sandbox" in cmd:
+                return 0,sandbox_output,sandbox_output
+            if "--version" in cmd:
+                return 0,"1.0",""
+            if "--help" in cmd:
+                return 0,"","--ephemeral --ignore-user-config --sandbox --json --safe-mode --json-schema --effort --strict-mcp-config --tools --verbose stream-json"
+            if not signed_in:
+                return 1,"",""
+            return 0,'{"loggedIn":true,"authMethod":"claude.ai"}',"ChatGPT"
+        with (patch.dict(os.environ),patch.object(duo,"WIN",False),
+              patch.object(duo,"command",side_effect=lambda name:[name]),
+              patch.object(duo,"ready",REAL_READY),patch.object(duo,"call",side_effect=respond) as calls):
+            yield calls
+
+    def test_api_doctor(self):
+        lines=["codex 1.0","claude 1.0","codex 订阅登录已确认","claude 订阅登录已确认",
+               "独立验收沙盒可用","环境就绪。状态目录 "+str(duo.ROOT)]
+        with self.mock_checks() as calls:
+            self.assertEqual(self.api("doctor"),dict(ok=True,lines=lines,error=None))
+            self.assertIn("sandbox",calls.call_args.args[0])
+
+    def test_api_doctor_errors(self):
+        with self.mock_checks(),patch.object(duo,"command",return_value=None),patch.object(duo,"install_cli") as install:
+            result=self.api("doctor")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["lines"],[])
+            self.assertIn("缺少",result["error"])
+            install.assert_not_called()
+        with self.mock_checks(signed_in=False),patch.object(duo.sp,"call") as login:
+            result=self.api("doctor")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["lines"],["codex 1.0","claude 1.0"])
+            self.assertIn("未确认订阅登录",result["error"])
+            login.assert_not_called()
+
+    def test_api_init(self):
+        (self.proj/"pytest.ini").touch()
+        check=["@python","-B","-m","pytest","-q"]
+        self.assertEqual(self.api("init",self.proj),{"ok":True,"check":check})
+        self.assertEqual(duo.read(self.proj/".duo/config.json")["check"],check)
+        self.assertTrue((self.proj/".duo/TASK.md").is_file())
+        other=self.r/"other"
+        other.mkdir()
+        self.assertEqual(self.api("init",other),{"ok":True,"check":None})
+        self.assertIsNone(duo.read(other/".duo/config.json")["check"])
+
+    def test_api_init_errors(self):
+        self.api("init",self.r/"missing",code=2)
+        self.api("init",self.proj)
+        config=self.proj/".duo/config.json"
+        original=config.read_bytes()
+        (self.proj/"pytest.ini").touch()
+        self.api("init",self.proj,code=2)
+        self.assertEqual(config.read_bytes(),original)
+
+    def test_windows_store_python(self):
+        self.freeze()
+        stub=r"C:\Local\Microsoft\WindowsApps\python3.exe"
+        choices={"python3":stub,"python":"other","py":"launcher"}
+        with (patch.object(duo,"WIN",True),patch.object(duo.shutil,"which",side_effect=choices.get),
+              patch.object(Path,"stat") as stat):
+            stat.return_value.st_size=0
+            self.assertEqual(duo.python_interpreter(),["other"])
+            choices["python"]=r"C:\Local\Microsoft\WindowsApps\python.exe"
+            self.assertEqual(duo.python_interpreter(),["py","-3"])
+            choices.pop("py")
+            with self.assertRaisesRegex(duo.Stop,"python"):
+                duo.python_interpreter()
+            stat.return_value.st_size=100
+            self.assertEqual(duo.python_interpreter(),[stub])
+
+    def test_frozen_sandbox_json(self):
+        self.freeze()
+        with self.mock_checks('{"api":1,"frozen":true}'):
+            self.assertTrue(self.api("doctor")["ok"])
+        for output in (duo.__version__,json.dumps([duo.__version__]),
+                       '{"api":2,"frozen":true}','{"api":true,"frozen":true}',
+                       '{"api":1,"frozen":false}','{"api":1,"frozen":1}',
+                       json.dumps({"api":1,"version":duo.__version__})):
+            with self.subTest(output=output),self.mock_checks(output):
+                result=self.api("doctor")
+                self.assertFalse(result["ok"])
+                self.assertIn("沙盒自检失败",result["error"])
+
 if __name__=="__main__":unittest.main()
