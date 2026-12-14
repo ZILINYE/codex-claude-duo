@@ -111,7 +111,11 @@ duo run "../doc-example" --task "写一份中文 README.md，介绍 CSV 转 JSON
 
 ## 5　结果、续审和恢复
 
-运行时打印 ID 和路径。默认位置为用户主目录的 .atlas-duo/runs/运行ID。work 是成果，base 是原始副本，另有每轮日志、差异和审查 JSON。通过后生成 receipt.json。使用 --apply 会自动写回通过测试和审查的文本。默认需检查后手工写回。duo runs 列出最近的运行与状态。不写编号时 apply 和 resume 作用于最新一次运行，最新一次不符合条件时直接拒绝，不会改用更早的运行。
+运行时打印 ID 和路径。默认位置为用户主目录的 .atlas-duo/runs/运行ID。work 是成果，base 是原始副本，另有每轮日志、差异和审查 JSON。通过后生成 receipt.json，内含两边的 token 用量。
+
+运行中，终端会实时显示 Codex 执行的命令、改动的文件、两边的 token 用量，以及每一步的耗时；结束时打印汇总框。非终端环境或设置 NO_COLOR 时不带颜色。同样的信息写入运行目录：events.jsonl 每行一个事件（只存摘要，疑似密钥会被隐藏），status.json 保存当前阶段、轮次、当前动作和累计 token。duo runs 据此显示“运行中 · 审查 2/3”或“已中断”。这些文件只用于查看，不参与是否写回的判定。
+
+使用 --apply 会自动写回通过测试和审查的文本。默认需检查后手工写回。duo runs 列出最近的运行与状态。不写编号时 apply 和 resume 作用于最新一次运行，最新一次不符合条件时直接拒绝，不会改用更早的运行。
 
 ```sh
 duo runs
