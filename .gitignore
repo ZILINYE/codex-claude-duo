@@ -13,3 +13,5 @@ node_modules/
 duo-example/
 .DS_Store
 Thumbs.db
+build/
+dist/
