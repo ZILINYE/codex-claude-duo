@@ -44,7 +44,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3NkVEOUI5RUJDMDJDREIKUldUYkxNRHJ1ZGx1eHlYeENZNkJYTzQ2bU94M2JzYUJXQm54aGZTNVV6aThwUTlKZU5HSEFHWWkK",
       "endpoints": [
         "https://github.com/ZILINYE/codex-claude-duo/releases/latest/download/latest.json"
       ],

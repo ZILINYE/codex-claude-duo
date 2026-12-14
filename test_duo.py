@@ -865,4 +865,12 @@ class TestDuo(unittest.TestCase):
                "tauri.conf.json":json.loads((desk/"src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
                "Cargo.toml":re.search(r'(?m)^version = "([^"]+)"',(desk/"src-tauri/Cargo.toml").read_text(encoding="utf-8")).group(1)}
         self.assertEqual(found,dict.fromkeys(found,duo.__version__))
+    def test_updater_pubkey(self):
+        conf=Path(duo.__file__).resolve().parent/"desktop/src-tauri/tauri.conf.json"
+        if not conf.is_file():
+            self.skipTest("desktop/ not present")
+        import base64
+        updater=json.loads(conf.read_text(encoding="utf-8"))["plugins"]["updater"]
+        self.assertIn("minisign public key",base64.b64decode(updater["pubkey"]).decode())
+        self.assertTrue(all(u.startswith("https://github.com/ZILINYE/codex-claude-duo/") for u in updater["endpoints"]))
 if __name__=="__main__":unittest.main()
