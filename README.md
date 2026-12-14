@@ -73,7 +73,7 @@ duo run "../my-app"
 
 在项目目录内可直接 duo run。配置字段与命令行参数同名：task_file（相对 .duo 目录）、only、exclude、check、review_only、python、rounds、effort、codex_model、claude_model、timeout、test_timeout。check 写成数组，每个参数一项；含路径的相对命令按项目目录解析。python 指定 @python 使用的解释器，例如项目的 .venv/bin/python。命令行参数优先于配置。自动写回仍须在命令行显式加 --apply。字段类型错误或拼写错误会直接报错。完整示例见 [DEPLOY](DEPLOY.md#4-接入实际项目)。
 
-也可以不建配置，全部用命令行参数。测试命令必须放在最后，参数逐个传递，勿把整条命令包成一个字符串。@python 表示启动 Duo 的解释器，可用 --python 改为其他解释器，在 PowerShell 中请保留引号。仅使用自己信任和审核过的验收程序。
+也可以不建配置，全部用命令行参数。测试命令必须放在最后，参数逐个传递，勿把整条命令包成一个字符串。从源码运行时，`@python` 默认使用启动 Duo 的解释器，可用 --python 改为其他解释器，在 PowerShell 中请保留引号。使用可执行文件版的 `@python` 时，需要在系统中安装 Python，或在配置中设置 `python`。仅使用自己信任和审核过的验收程序。
 
 **Python 项目**　允许改动 src 和 tests/unit，独立验收保留在 tests/acceptance。以下示例假设目标项目已经有验收测试。没有这些路径时换成自己的目录。需要第三方依赖时，用 --python 或配置中的 python 指定虚拟环境解释器。
 
