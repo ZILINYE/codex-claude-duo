@@ -59,7 +59,7 @@ Continue once you see both CLI versions, their sign-in status and the line confi
 
 ## 3. Verify the tool
 
-**Offline check**  Run the 29 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
+**Offline check**  Run the 31 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
 
 ```sh
 python3 -B test_duo.py -q
@@ -138,6 +138,7 @@ See the [README](README.en.md) for more scenarios, model options, data scope and
 | Signed in locally, but Claude's review says the session expired | Run `duo login claude`. If pending.json exists, run `duo resume`, then write back by hand |
 | Codex needs a new sign-in | Run `duo login codex` |
 | Sandbox self-check fails | Read `.atlas-duo/sandbox.log` in your home folder and check the CLI version and system permissions. On Windows see the [native sandbox notes](https://developers.openai.com/codex/windows/), or install and sign in separately inside WSL2 |
+| On Windows, Codex reports a read-only sandbox and blocked commands | Duo reads `[windows] sandbox` (or `[features] prefer_mxc`) from `~/.codex/config.toml` and passes it to Codex, using `unelevated` when unset. Set it with the `DUO_CODEX_WINDOWS_SANDBOX` environment variable (for example `elevated`); `duo doctor` shows the mode in use |
 | Invalid config key | Fix the named key in `.duo/config.json`; key types are listed in step 4 |
 | Project exceeds the limits | Target a single module, and exclude data, caches or dependencies with `--exclude` or the `exclude` key. .gitignore rules are not read |
 
