@@ -17,6 +17,14 @@
 
 ## 2. 克隆并初始化
 
+### 一行安装（Linux 或 macOS）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ZILINYE/codex-claude-duo/v1.1/install.sh | sh
+```
+
+脚本把固定版本克隆到 `~/codex-claude-duo`，然后运行 setup.sh，效果等同下面的手动步骤。可用 `DUO_SRC` 改安装目录，用 `DUO_VERSION` 指定版本。重复运行即可升级。
+
 ### Linux 或 macOS
 
 ```sh
@@ -131,4 +139,4 @@ duo run "../my-project" --task-file "./TASK.md" --only src --only tests/unit --r
 | 配置项无效 | 按提示的字段名修正 `.duo/config.json`，字段类型见第 4 步 |
 | 项目超出限制 | 选择单个模块作为目标，使用 `--exclude` 或配置中的 `exclude` 排除数据、缓存或依赖，注意不会读取 .gitignore 规则 |
 
-在仓库目录执行 `git pull --ff-only` 即可同步已发布的脚本，`duo` 命令会直接使用更新后的版本。更新后重新运行 doctor 和离线测试。日志和副本留在用户目录，仅应由你自己访问，切勿提交到仓库。
+手动克隆的仓库在目录内执行 `git pull --ff-only` 即可同步；用一行安装的，重新运行安装命令（可加 `DUO_VERSION=新版本`）。`duo` 命令会直接使用更新后的版本。更新后重新运行 doctor 和离线测试。日志和副本留在用户目录，仅应由你自己访问，切勿提交到仓库。
