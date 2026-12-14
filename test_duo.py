@@ -290,7 +290,7 @@ class TestDuo(unittest.TestCase):
         self.assertEqual(st["state"],"failed")
         self.assertTrue(st["reason"])
     def test_paint(self):
-        with patch.dict(os.environ,{},clear=False):
+        with patch.dict(os.environ,{"TERM":"xterm-256color"},clear=False):
             os.environ.pop("NO_COLOR",None)
             self.assertIn("\x1b[",duo.paint("x","green",tty=True))
             self.assertEqual(duo.paint("x","green",tty=False),"x")
@@ -336,4 +336,19 @@ class TestDuo(unittest.TestCase):
         for c in codex_cmds:
             self.assertIn("MARK=1",c)
             self.assertLess(c.index("MARK=1"),c.index("--") if "--" in c else len(c))
+    def test_live_windows(self):
+        import types
+        alive={4242}
+        fake=types.SimpleNamespace(SYNCHRONIZE=0x100000,WAIT_TIMEOUT=0x102,closed=[],
+            OpenProcess=lambda access,inherit,pid:pid if pid in alive else (_ for _ in ()).throw(OSError(87,"bad pid")),
+            WaitForSingleObject=lambda h,ms:0x102,CloseHandle=lambda h:fake.closed.append(h))
+        with patch.object(duo,"WIN",True),patch.dict(duo.sys.modules,{"_winapi":fake}),\
+             patch.object(duo.os,"kill",side_effect=AssertionError("os.kill must not run on Windows")):
+            self.assertTrue(duo.live({"state":"running","pid":4242}))
+            self.assertFalse(duo.live({"state":"running","pid":999}))
+            self.assertFalse(duo.live({"state":"running","pid":2**40}))
+            self.assertFalse(duo.live({"state":"running","pid":True}))
+            fake.WaitForSingleObject=lambda h,ms:0
+            self.assertFalse(duo.live({"state":"running","pid":4242}))
+        self.assertEqual(fake.closed,[4242,4242])
 if __name__=="__main__":unittest.main()
