@@ -143,12 +143,23 @@ If Codex's sign-in expires, run `duo login codex`. For other interruptions, insp
 - `duo api version` returns `{"api":1}`.
 - `duo api doctor` runs the same checks as `doctor` without installing tools or signing in. It returns `ok`, the output lines in `lines`, and `error`. On success, `error` is `null`. If a check fails, `ok` is `false`, `error` gives the reason, and `lines` retains the output so far.
 - `duo api init <project>` initializes the project like `init` and returns `{"ok":true,"check":null}` without logs. If Duo detects an acceptance command, `check` contains its argument array.
-- `duo api config-get <project>` returns `project`, `initialized`, `config` and `task`. It fills in defaults and preserves relative paths. An uninitialized project returns the defaults and an empty task. The task is also empty if the file is missing or outside `.duo`.
+- `duo api config-get <project>` returns `project`, `initialized`, `config`, `task` and `memory` (the content of `.duo/MEMORY.md`). It fills in defaults and preserves relative paths. An uninitialized project returns the defaults and an empty task. The task is also empty if the file is missing or outside `.duo`.
 - `duo api config-set <project>` reads a JSON object such as `{"config":{"task_file":"TASK.md","rounds":3},"task":"Update the docs"}` from stdin. You can pass back the `config` from `config-get` unchanged. Duo creates `.duo` if needed, saves the configuration and returns `{"ok":true}`. It writes nonempty tasks only inside `.duo`, converting CRLF to LF. An empty task leaves the file unchanged.
 - `duo api runs [--project <project>] [--limit N]` returns an array ordered newest first. The limit applies after filtering. Each entry contains `id`, `state`, `project`, `round`, `rounds`, `tokens` and `files`.
 - `duo api run-detail <RUN_ID|last>` adds the latest round's `review` and `diff` to those fields. Missing values default to `null` and `[]` respectively. Use `last` for the newest run.
 - `duo api status <RUN_ID|last>` returns one summary from `runs` plus the original contents of `status.json` in `status`. A missing file gives `null`.
 - `duo api events <RUN_ID|last> [--after N]` returns the events after line N of `events.jsonl` in `events` and the total number of lines read in `next`. N defaults to 0 and must be nonnegative. Invalid lines count toward `next` but are skipped. A missing file returns `{"events":[],"next":0}`. Pass `next` to `--after` on the next poll.
+
+`duo api call <method>` reads a parameter object from standard input and calls the same methods as `duo serve`. Besides the commands above, these are: `projects`, `project-open`, `project-forget`, `agents`, `agent-save`, `agent-delete`, `setting-get`, `setting-set`, `git-status`, `git-branch`, `git-commit`, `git-pr`, `release-info` and `release`. `config-set` also accepts `memory`, which it writes to `.duo/MEMORY.md`.
+
+`duo serve` is the long-running service the desktop app uses. It reads one request per line, such as `{"id":1,"method":"agents","params":{}}`. It answers with `{"id":1,"result":…}` or `{"id":1,"error":"reason"}`. After `watch`, it pushes new events and status changes of that run as `{"event":"run-event"|"run-status",…}`.
+
+### Agent profiles and project memory
+
+- Agent profiles are stored in `~/.atlas-duo/duo.db` and shared by all projects. Each profile names a CLI (codex or claude), a model and an effort. The built-in `codex` and `claude` profiles can be edited but not deleted.
+- Choose profiles in `config.json` with `implementer` and `reviewer`. You can also choose them for one run with `--implementer` and `--reviewer`. The `--codex-model`, `--claude-model` and `--effort` options take precedence over profiles.
+- `.duo/MEMORY.md` is project memory. It can hold up to 8000 bytes and is sent to both agents with the task in every round. A run is refused if the memory looks like it contains a secret.
+- The desktop app's version iteration page uses `base_branch` (default `main`) and `release`, for example `{"file":"duo.py","pattern":"__version__ = \"([^\"]+)\""}`.
 
 ## 6  Scope and privacy
 

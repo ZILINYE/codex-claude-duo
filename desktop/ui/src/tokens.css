@@ -1,0 +1,42 @@
+/* Duo design tokens — the single source of colour, type, spacing and motion.
+   Theme "双星" (Binary Star): Codex is the teal star, Claude the orange one;
+   warm white is where they meet (passed / written back). */
+:root {
+  color-scheme: dark;
+  --sky: #0e1430;          /* page */
+  --sky-2: #121a3a;        /* sidebar */
+  --panel: #161d3f;        /* cards */
+  --panel-2: #1c2550;      /* raised, inputs */
+  --line: #2a3366;
+  --line-soft: #222b58;
+  --ink: #e6e9f5;
+  --ink-2: #b4bad6;
+  --ink-3: #8d94b8;
+  --codex: #2bd4c4;
+  --codex-dim: rgba(43, 212, 196, .14);
+  --claude: #ff8a3d;
+  --claude-dim: rgba(255, 138, 61, .14);
+  --check: #9aa7ff;        /* sandbox tests, the space between the stars */
+  --check-dim: rgba(154, 167, 255, .14);
+  --meet: #fff1d6;         /* passed, written back */
+  --bad: #ff5a6e;
+  --bad-dim: rgba(255, 90, 110, .14);
+
+  --font: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+  --t-xs: 11px; --t-sm: 12.5px; --t-md: 14px; --t-lg: 17px; --t-xl: 22px; --t-xxl: 30px;
+
+  --r-sm: 6px; --r-md: 10px; --r-lg: 16px;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --fast: 140ms; --slow: 420ms;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] {
+    color-scheme: light;
+    --sky: #f6f7fb; --sky-2: #eef0f8; --panel: #ffffff; --panel-2: #f2f4fb;
+    --line: #d7dcef; --line-soft: #e6e9f5; --ink: #151a33; --ink-2: #3d4466; --ink-3: #6b7196;
+    --codex: #0f9e92; --claude: #e0641a; --check: #5361d6; --meet: #a86b00;
+  }
+}
