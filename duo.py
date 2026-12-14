@@ -584,38 +584,44 @@ def run_dirs():
     runs=ROOT/"runs"
     return sorted(p for p in runs.iterdir() if p.is_dir() and RUNID.fullmatch(p.name)) if runs.is_dir() else []
 
+def run_summary(run):
+    def record(name):
+        try:
+            value=read(run/name)
+            return value if isinstance(value,dict) else {}
+        except (OSError,ValueError):
+            return {}
+    receipt=record("receipt.json")
+    st=record("status.json")
+    pending=record("pending.json")
+    args=pending.get("args")
+    if not isinstance(args,dict):
+        args={}
+    if (run/"applied.json").exists():
+        state="已写回"
+    elif receipt.get("status"):
+        state="通过，待写回" if receipt["status"]=="passed" else "仅审查，待写回"
+    elif live(st):
+        state=f"运行中 · {PHASES.get(st.get('phase'),st.get('phase'))} {st.get('round',0)}/{st.get('rounds','?')}"
+    elif (run/"pending.json").exists():
+        state="审查中断，可续审"
+    elif st.get("state")=="running":
+        state="已中断"
+    else:
+        state="未通过或中断"
+    project=receipt.get("project") or args.get("project") or record("meta.json").get("project") or "-"
+    return dict(id=run.name,state=state,project=project,
+                round=st.get("round",receipt.get("round",pending.get("round",0))),
+                rounds=st.get("rounds",args.get("rounds",0)),
+                tokens=st.get("tokens",receipt.get("usage",{})),files=receipt.get("files",[]))
+
 def show_runs(limit=15):
-    def info(run):
-        def get(name,*keys):
-            try:
-                value=read(run/name)
-                for k in keys:
-                    value=value[k]
-                return value
-            except (OSError,ValueError,KeyError,TypeError):
-                return None
-        receipt=get("receipt.json","status")
-        if (run/"applied.json").exists():
-            state="已写回"
-        elif receipt:
-            state="通过，待写回" if receipt=="passed" else "仅审查，待写回"
-        elif live(get("status.json")):
-            st=get("status.json")
-            state=f"运行中 · {PHASES.get(st.get('phase'),st.get('phase'))} {st.get('round',0)}/{st.get('rounds','?')}"
-        elif (run/"pending.json").exists():
-            state="审查中断，可续审"
-        elif isinstance(get("status.json"),dict) and get("status.json","state")=="running":
-            state="已中断"
-        else:
-            state="未通过或中断"
-        project=get("receipt.json","project") or get("pending.json","args","project") or get("meta.json","project") or "-"
-        return state,project
     runs=run_dirs()[-limit:]
     if not runs:
         log("还没有运行记录。")
     for run in runs:
-        state,project=info(run)
-        log(run.name,f"{state:<10}",project)
+        info=run_summary(run)
+        log(run.name,f"{info['state']:<10}",info["project"])
 
 def check_project(project):
     require(project!=Path.home() and project.parent!=project and not ROOT.is_relative_to(project) and not project.is_relative_to(ROOT),"请选独立项目目录，勿使用主目录、磁盘根目录或工具状态目录。")
@@ -658,15 +664,8 @@ def init_project(project):
     log("验收命令",json.dumps(check,ensure_ascii=False) if check else "未识别。请在 config.json 填写 check，或把 review_only 设为 true。")
     log(f'下一步：编辑 TASK.md、核对 check 与 only，然后运行 duo run "{project}"')
 
-def load_config(project):
-    p=project/".duo"/"config.json"
-    if not p.is_file():
-        return {}
-    try:
-        cfg=read(p)
-    except ValueError as ex:
-        raise Stop("配置文件不是有效 JSON "+str(p)) from ex
-    require(isinstance(cfg,dict),"配置文件应为 JSON 对象 "+str(p))
+def validate_config(project,cfg):
+    require(isinstance(cfg,dict),"配置文件应为 JSON 对象 "+str(project/".duo"/"config.json"))
     def valid(k,v):
         kinds=CONFIG.get(k)
         if not kinds or (type(v) is bool and bool not in kinds) or not isinstance(v,kinds):
@@ -676,6 +675,18 @@ def load_config(project):
         return k!="effort" or v in ("low","medium","high")
     bad=[k for k,v in cfg.items() if not valid(k,v)]
     require(not bad,"配置项无效 "+", ".join(bad)+"。见 README。")
+
+def load_config(project,resolve_paths=True):
+    p=project/".duo"/"config.json"
+    if not p.is_file():
+        return {}
+    try:
+        cfg=read(p)
+    except ValueError as ex:
+        raise Stop("配置文件不是有效 JSON "+str(p)) from ex
+    validate_config(project,cfg)
+    if not resolve_paths:
+        return cfg
     def local(s):  # relative executable paths in the config are relative to the project
         return str(project/s) if ("/" in s or chr(92) in s) and not Path(s).is_absolute() else s
     if cfg.get("check"):
@@ -885,9 +896,94 @@ def stage(args,run,runid,project,task,test,only,extra,before,codex,claude,mon,re
         return
     raise Stop("轮次上限已到，未通过审批。原项目文件未改。")
 
-def build_parser():
-    parser=argparse.ArgumentParser(prog="duo",description="Codex 实现 → 沙盒测试 → Claude 审查 → 修复复测")
+def api_config_get(project):
+    d=project/".duo"
+    initialized=(d/"config.json").is_file()
+    cfg=dict(DEFAULTS,task_file="TASK.md")
+    task=""
+    if initialized:
+        cfg.update(load_config(project,resolve_paths=False))
+        path=(d/cfg["task_file"]).resolve()
+        if path.is_relative_to(d) and path.is_file():
+            task=path.read_text(encoding="utf-8-sig")
+    return dict(project=str(project),initialized=initialized,config=cfg,task=task)
+
+def api_config_set(project):
+    check_project(project)
+    data=json.load(getattr(sys.stdin,"buffer",sys.stdin))
+    require(isinstance(data,dict) and "config" in data,"需要含 config 的 JSON 对象。")
+    cfg=data["config"]
+    validate_config(project,cfg)
+    task=data.get("task","")
+    require(isinstance(task,str),"task 应为字符串。")
+    d=project/".duo"
+    require(d.resolve()==d,".duo 不能指向其他目录。")
+    if task:
+        path=(d/cfg.get("task_file","TASK.md")).resolve()
+        require(d in path.parents and path!=d/"config.json","任务文件须在 .duo 内且不能覆盖配置。")
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(task.replace("\r\n","\n"),encoding="utf-8",newline="\n")
+    else:
+        d.mkdir(exist_ok=True)
+    save(d/"config.json",cfg)
+    return {"ok":True}
+
+def api_runs(project,limit):
+    require(limit is None or limit>=0,"--limit 不能为负数。")
+    if project is not None:
+        project=project.expanduser().resolve()
+    rows=[]
+    for run in reversed(run_dirs()):
+        if len(rows)==limit:
+            break
+        info=run_summary(run)
+        value=info["project"]
+        if project is not None and (not isinstance(value,str) or Path(value)!=project):
+            continue
+        rows.append(info)
+    return rows
+
+def api_run_detail(key):
+    run=find_run(key)
+    require(run.is_dir(),"运行 ID 不存在 "+key)
+    info=run_summary(run)
+    number=info["round"]
+    if type(number) is not int or number<=0:
+        # Older runs may only have the numbered files.
+        matches=(re.fullmatch(r"(\d+)-(?:review|diff)\.json",p.name) for p in run.iterdir())
+        number=max((int(m[1]) for m in matches if m),default=0)
+    for field,default in (("review",None),("diff",[])):
+        path=run/f"{number}-{field}.json"
+        info[field]=read(path) if path.is_file() else default
+    return info
+
+class ApiParser(argparse.ArgumentParser):
+    def error(self,message):
+        raise Stop(message)
+
+def api_command(args):
+    if args.command=="version":
+        return {"api":1}
+    if args.command=="runs":
+        return api_runs(args.project,args.limit)
+    if args.command=="run-detail":
+        return api_run_detail(args.id)
+    project=args.project.expanduser().resolve()
+    require(project.is_dir(),"项目目录不存在 "+str(project))
+    return api_config_get(project) if args.command=="config-get" else api_config_set(project)
+
+def build_parser(parser_class=argparse.ArgumentParser):
+    parser=parser_class(prog="duo",description="Codex 实现 → 沙盒测试 → Claude 审查 → 修复复测")
     sub=parser.add_subparsers(dest="action",required=True)
+    api=sub.add_parser("api",add_help=False,help="供图形界面调用的 JSON 接口")
+    commands=api.add_subparsers(dest="command",required=True)
+    commands.add_parser("version",add_help=False)
+    for name in ("config-get","config-set"):
+        commands.add_parser(name,add_help=False).add_argument("project",type=Path)
+    runs=commands.add_parser("runs",add_help=False)
+    runs.add_argument("--project",type=Path)
+    runs.add_argument("--limit",type=int)
+    commands.add_parser("run-detail",add_help=False).add_argument("id")
     setup=sub.add_parser("setup",help="补装缺失的 CLI、创建 duo 命令并检查登录")
     setup.add_argument("--login",action="store_true",help="缺少登录时启动官方交互登录")
     sub.add_parser("doctor",help="只执行环境检查，无模型调用")
@@ -919,9 +1015,26 @@ def build_parser():
         a.add_argument("--check",nargs=argparse.REMAINDER,help="验收命令，须放在最后。@python 表示本解释器")
     return parser
 
+def check_python():
+    require(sys.version_info>=(3,10),"需要 Python 3.10 或以上。")
+
+def api_main():
+    if hasattr(sys.stdout,"reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8",errors="backslashreplace")
+    try:
+        check_python()
+        result=api_command(build_parser(ApiParser).parse_args())
+        line=json.dumps(result,ensure_ascii=False,allow_nan=False)
+    except (Stop,OSError,ValueError,TypeError,RuntimeError,KeyboardInterrupt) as ex:
+        print(json.dumps({"error":str(ex) or "用户中断"},ensure_ascii=False))
+        sys.exit(2)
+    print(line)
+
 def main():
     os.umask(0o077)
-    require(sys.version_info>=(3,10),"需要 Python 3.10 或以上。")
+    if sys.argv[1:2]==["api"]:
+        return api_main()
+    check_python()
     for stream in (sys.stdout,sys.stderr):
         if hasattr(stream,"reconfigure"):
             stream.reconfigure(errors="backslashreplace")

@@ -134,6 +134,16 @@ duo apply
 
 Codex 登录过期用 duo login codex。其他阶段中断可查看工作副本和日志后重新运行。若 sandbox 失败，检查版本、系统初始化和权限。Windows 原生环境无法启用沙盒时，可在 WSL2 的 Linux 环境安装和登录两边的 CLI。绝不自动降级为无隔离运行。
 
+### 图形界面调用的 JSON 接口
+
+`duo api` 使用 UTF-8，每次只向标准输出写一行 JSON。成功退出码为 0，失败返回 `{"error":"原因"}`，退出码为 2。
+
+- `duo api version` 返回 `{"api":1}`。
+- `duo api config-get <项目>` 返回 `project`、`initialized`、`config` 和 `task`。配置补齐默认值，保留相对路径。未初始化时返回默认配置和空任务。任务文件不存在或位于 `.duo` 外时，任务也为空。
+- `duo api config-set <项目>` 从标准输入读取 `{"config":{"task_file":"TASK.md","rounds":3},"task":"更新文档"}` 这样的 JSON 对象。可直接传回上一步的 `config`。命令按需创建 `.duo`，保存配置并返回 `{"ok":true}`。非空任务仅写入 `.duo` 内，换行从 CRLF 转为 LF。空任务保留原文件。
+- `duo api runs [--project <项目>] [--limit N]` 按时间倒序返回数组，先筛选项目再限制条数。每项包含 `id`、`state`、`project`、`round`、`rounds`、`tokens` 和 `files`。
+- `duo api run-detail <运行ID|last>` 返回上述字段和最新一轮的 `review` 与 `diff`，缺失时分别为 `null` 和 `[]`。`last` 指最近一次运行。
+
 ## 6　范围与隐私
 
 - 仅在可信项目中使用。CLI 会向各自模型服务发送任务和相关材料。不要把含有客户资料、生产数据或密钥的项目直接交给工具。建议事先准备脱敏目录。常见密钥文件名和部分格式会被拦截，不能覆盖所有秘密。

@@ -200,6 +200,112 @@ class TestDuo(unittest.TestCase):
         for bad in ({"round":3},{"rounds":True},{"only":"src"},{"effort":"max"}):
             duo.save(self.proj/".duo/config.json",bad)
             with self.assertRaises(duo.Stop):self.parse("run",str(self.proj),"--task","x")
+    def api(self,*args,data=None,code=0):
+        out,err=io.StringIO(),io.StringIO()
+        raw=data if isinstance(data,str) else json.dumps(data,ensure_ascii=False)
+        with patch.object(sys,"argv",["duo","api",*map(str,args)]),patch.object(sys,"stdin",io.StringIO(raw)),\
+             patch.object(os,"umask"),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            if code:
+                with self.assertRaises(SystemExit) as ex:duo.main()
+                self.assertEqual(ex.exception.code,code)
+            else:
+                duo.main()
+        self.assertEqual(err.getvalue(),"")
+        self.assertEqual(len(out.getvalue().splitlines()),1)
+        result=json.loads(out.getvalue())
+        if code:
+            self.assertEqual(set(result),{"error"})
+            self.assertTrue(result["error"])
+        return result
+    def test_api_version(self):
+        self.assertEqual(self.api("version"),{"api":1})
+        self.api("runs","--limit","bad",code=2)
+        self.api("config-get",code=2)
+        with patch.object(sys,"version_info",(3,9)):
+            self.assertIn("3.10",self.api("version",code=2)["error"])
+    def test_api_config_roundtrip(self):
+        d=self.proj/".duo"
+        before=self.api("config-get",self.proj)
+        self.assertEqual(before,dict(project=str(self.proj),initialized=False,
+                                     config=dict(duo.DEFAULTS,task_file="TASK.md"),task=""))
+        self.assertFalse(d.exists())
+        self.assertEqual(self.api("config-set",self.proj,data=dict(config=before["config"],task="第一行\r\n第二行")),
+                         {"ok":True})
+        self.assertEqual((d/"TASK.md").read_bytes(),"第一行\n第二行".encode())
+        after=self.api("config-get",self.proj)
+        self.assertEqual(after,dict(before,initialized=True,task="第一行\n第二行"))
+        self.api("config-set",self.proj,data=dict(config=after["config"],task=""))
+        self.assertEqual(self.api("config-get",self.proj),after)
+    def test_api_config_paths(self):
+        cfg=dict(python=".venv/bin/python",check=["tools/check","arg"],task_file="tasks/目标.md")
+        original=json.dumps(cfg)
+        duo.validate_config(self.proj,cfg)
+        self.assertEqual(json.dumps(cfg),original)
+        self.api("config-set",self.proj,data=dict(config=cfg,task="说明"))
+        result=self.api("config-get",self.proj)
+        self.assertEqual(result["config"],dict(duo.DEFAULTS,**cfg))
+        self.assertEqual(result["task"],"说明")
+        self.api("config-set",self.proj,data=dict(config=result["config"],task=result["task"]))
+        self.assertEqual(duo.read(self.proj/".duo/config.json"),result["config"])
+        self.assertEqual(duo.load_config(self.proj)["check"],[str(self.proj/"tools/check"),"arg"])
+        for name in ("missing.md","../note.md",str(self.old)):
+            duo.save(self.proj/".duo/config.json",dict(task_file=name))
+            result=self.api("config-get",self.proj)
+            self.assertEqual((result["task"],result["config"]["task_file"]),("",name))
+        self.api("config-set",self.proj,data=dict(config={"task_file":"../note.md"},task="x"),code=2)
+        self.assertEqual(self.old.read_bytes(),b"original")
+    def test_api_config_invalid(self):
+        for data in ("{",[],{},{"config":[]},{"config":{},"task":42},{"config":{"rounds":True}},
+                     {"config":{"check":[""]}},{"config":{"unknown":"x"}}):
+            self.api("config-set",self.proj,data=data,code=2)
+        self.assertFalse((self.proj/".duo").exists())
+        duo.ROOT.mkdir()
+        self.api("config-set",duo.ROOT,data={"config":{}},code=2)
+        self.assertFalse((duo.ROOT/".duo").exists())
+        (self.proj/".duo").mkdir()
+        duo.save(self.proj/".duo/config.json",{"effort":"max"})
+        self.api("config-get",self.proj,code=2)
+    def test_api_runs(self):
+        self.assertEqual(self.api("runs"),[])
+        ids=[]
+        for i,project in enumerate((str(self.proj),str(self.proj),str(self.r),42)):
+            run=duo.ROOT/"runs"/f"20261214-12000{i}-aaaaaaaa"
+            run.mkdir(parents=True)
+            ids.append(run.name)
+            duo.save(run/"meta.json",{"project":project})
+        self.assertEqual([r["id"] for r in self.api("runs")],ids[::-1])
+        self.assertEqual(self.api("runs","--limit","0"),[])
+        rows=self.api("runs","--project",self.proj,"--limit","1")
+        self.assertEqual([r["id"] for r in rows],[ids[1]])
+        run=duo.ROOT/"runs"/ids[1]
+        duo.save(run/"status.json",dict(state="running",phase="review",round=2,rounds=3,pid=os.getpid()))
+        state=self.api("runs","--project",self.proj)[0]["state"]
+        self.assertEqual(state,"运行中 · 审查 2/3")
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):duo.show_runs()
+        self.assertIn(state,out.getvalue())
+    def test_api_run_detail(self):
+        run=duo.ROOT/"runs/20261214-120000-bbbbbbbb"
+        for key in ("last",run.name,"../x"):
+            self.api("run-detail",key,code=2)
+        run.mkdir(parents=True)
+        tokens={"codex":{"input":10}}
+        duo.save(run/"status.json",dict(round=2,rounds=3,tokens=tokens))
+        duo.save(run/"1-review.json",{"status":"changes_requested"})
+        duo.save(run/"1-diff.json",[{"path":"old"}])
+        detail=self.api("run-detail","last")
+        self.assertEqual((detail["review"],detail["diff"]),(None,[]))
+        review={"status":"approved","notes":["通过"],"findings":[]}
+        delta=[{"path":"note.md","new":False,"diff":["+new\n"]}]
+        duo.save(run/"2-review.json",review)
+        duo.save(run/"2-diff.json",delta)
+        duo.save(run/"receipt.json",dict(status="passed",project=str(self.proj),files=["note.md"],round=2))
+        summary=dict(id=run.name,state="通过，待写回",project=str(self.proj),round=2,rounds=3,
+                     tokens=tokens,files=["note.md"])
+        self.assertEqual(self.api("runs"),[summary])
+        self.assertEqual(self.api("run-detail",run.name),dict(summary,review=review,diff=delta))
+        duo.save(run/"applied.json",["note.md"])
+        self.assertEqual(self.api("run-detail","last")["state"],"已写回")
     def test_last(self):
         self.assertEqual(duo.build_parser().parse_args(["apply"]).id,"last")
         self.runone()
