@@ -673,4 +673,14 @@ class TestDuo(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIn("沙盒自检失败",result["error"])
 
+    def test_double_click_pauses(self):
+        out=io.StringIO()
+        with patch.object(duo,"launched_by_double_click",return_value=True),patch.object(duo.sys,"argv",["duo-core"]),\
+             patch("builtins.input",return_value="") as pause,contextlib.redirect_stdout(out):
+            duo.main()
+        pause.assert_called_once()
+        self.assertIn("setup.exe",out.getvalue())
+        self.assertIn("usage:",out.getvalue())
+        with patch.object(duo,"WIN",False):
+            self.assertFalse(duo.launched_by_double_click())
 if __name__=="__main__":unittest.main()
