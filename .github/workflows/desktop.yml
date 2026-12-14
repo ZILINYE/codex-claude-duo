@@ -43,9 +43,18 @@ jobs:
           python packaging/build_core.py
       - name: Build Duo desktop
         working-directory: desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           npm ci
-          npx tauri build --bundles ${{ matrix.bundles }}
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles ${{ matrix.bundles }}
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building without in-app update packages."
+            npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: duo-desktop-${{ runner.os }}
@@ -54,6 +63,10 @@ jobs:
             desktop/src-tauri/target/release/bundle/dmg/*.dmg
             desktop/src-tauri/target/release/bundle/deb/*.deb
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
+            desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
           if-no-files-found: error
 
   release:
@@ -63,10 +76,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
+      - name: Update manifest (latest.json)
+        run: python3 packaging/updater_manifest.py out "${{ github.repository }}" "${{ github.ref_name }}"
       - uses: softprops/action-gh-release@v3
         with:
           files: out/**/*

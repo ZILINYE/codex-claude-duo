@@ -8,18 +8,20 @@ Output: dist/duo-core/ (run dist/duo-core/duo-core) and dist/duo-core-<os>-<arch
 A folder build (not one-file) starts fast and does not unpack into a temp folder on every run.
 """
 import json
+import os
 import platform
 import shutil
 import subprocess as sp
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 # Standard-library parts duo.py never imports; leaving them out keeps the bundle small.
 EXCLUDE = ["tkinter", "_tkinter", "turtle", "turtledemo", "idlelib", "pydoc_data", "lib2to3", "ensurepip",
-           "test", "unittest", "sqlite3", "_sqlite3", "curses", "_curses", "xmlrpc"]
+           "test", "unittest", "curses", "_curses", "xmlrpc"]
 
 
 def target():
@@ -43,6 +45,14 @@ def main():
     help_out = sp.run([str(exe), "--help"], capture_output=True, text=True, timeout=60)
     if help_out.returncode:
         sys.exit("smoke test failed: --help")
+    with tempfile.TemporaryDirectory() as home:  # sqlite3 is bundled and the serve loop answers
+        env = dict(os.environ, DUO_HOME=home)
+        agents = sp.run([str(exe), "api", "call", "agents"], capture_output=True, text=True, timeout=60, env=env, input="")
+        served = sp.run([str(exe), "serve"], capture_output=True, text=True, timeout=60, env=env,
+                        input='{"id":1,"method":"agents"}\n')
+        replies = [json.loads(l) for l in served.stdout.splitlines() if l.strip()]
+        if agents.returncode or len(json.loads(agents.stdout)) != 2 or not any(r.get("id") == 1 and len(r.get("result", [])) == 2 for r in replies):
+            sys.exit(f"smoke test failed: store/serve {agents.stdout!r} {served.stdout!r} {served.stderr!r}")
     name = f"duo-core-{target()}"
     if sys.platform == "win32":
         archive = Path(shutil.make_archive(str(DIST / name), "zip", DIST, "duo-core"))

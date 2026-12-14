@@ -228,7 +228,7 @@ class TestDuo(unittest.TestCase):
         d=self.proj/".duo"
         before=self.api("config-get",self.proj)
         self.assertEqual(before,dict(project=str(self.proj),initialized=False,
-                                     config=dict(duo.DEFAULTS,task_file="TASK.md"),task=""))
+                                     config=dict(duo.DEFAULTS,task_file="TASK.md"),task="",memory=""))
         self.assertFalse(d.exists())
         self.assertEqual(self.api("config-set",self.proj,data=dict(config=before["config"],task="第一行\r\n第二行")),
                          {"ok":True})
@@ -683,6 +683,179 @@ class TestDuo(unittest.TestCase):
         self.assertIn("usage:",out.getvalue())
         with patch.object(duo,"WIN",False):
             self.assertFalse(duo.launched_by_double_click())
+    def call(self,method,code=0,**params):
+        return self.api("call",method,data=params,code=code)
+    def test_agents(self):
+        rows=self.call("agents")
+        self.assertEqual({r["id"]:(r["cli"],r["builtin"]) for r in rows},{"codex":("codex",1),"claude":("claude",1)})
+        fast=self.call("agent-save",id="codex-fast",name="快",cli="codex",model="gpt-x",effort="low")
+        self.assertEqual((fast["model"],fast["effort"],fast["builtin"]),("gpt-x","low",0))
+        auto=self.call("agent-save",name="自动",cli="claude",model="opus",effort="medium")
+        self.assertRegex(auto["id"],r"^claude-[0-9a-f]{6}$")
+        for bad in (dict(name="x",cli="claude",effort="high"),dict(id="Bad ID",name="x",cli="codex",effort="high"),
+                    dict(name="x",cli="codex",effort="max"),dict(name="",cli="codex",effort="high"),
+                    dict(name="x",cli="gemini",effort="high"),dict(id="codex-fast",name="x",cli="claude",model="m",effort="high"),
+                    dict(name="x",cli="codex",model="a b",effort="high")):
+            self.call("agent-save",code=2,**bad)
+        self.call("agent-save",id="claude",name="Claude · Opus",cli="claude",model="opus",effort="high")
+        self.assertEqual(duo.agent_profile("claude","claude")["model"],"opus")
+        self.call("agent-delete",id="codex",code=2)
+        self.assertEqual(self.call("agent-delete",id="codex-fast"),{"ok":True})
+        self.call("agent-delete",id="codex-fast",code=2)
+        self.call("nope",code=2)
+    def test_profiles_in_run(self):
+        duo.dispatch("agent-save",dict(id="codex-fast",name="快",cli="codex",model="gpt-x",effort="low"))
+        duo.dispatch("agent-save",dict(id="claude-deep",name="深",cli="claude",model="opus",effort="medium"))
+        duo.init_project(self.proj)
+        cfg=duo.read(self.proj/".duo/config.json")
+        cfg.update(check=["@python"],implementer="codex-fast",reviewer="claude-deep")
+        duo.save(self.proj/".duo/config.json",cfg)
+        seen=[]
+        def spy(cmd,*a,**k):
+            seen.append(cmd)
+            return self.invoke(cmd,*a,**k)
+        args=self.parse("run",str(self.proj),"--task","x")
+        self.assertEqual((args.codex_model,args.codex_effort,args.claude_model,args.claude_effort),("gpt-x","low","opus","medium"))
+        with patch.object(duo,"call",side_effect=spy):duo.run_stage(args)
+        cod=next(c for c in seen if c[0]=="codex" and "exec" in c)
+        rev=next(c for c in seen if c[0]=="claude")
+        self.assertIn('model_reasoning_effort="low"',cod)
+        self.assertEqual(cod[cod.index("--model")+1],"gpt-x")
+        self.assertEqual((rev[rev.index("--model")+1],rev[rev.index("--effort")+1]),("opus","medium"))
+        receipt=duo.read(self.folder()/"receipt.json")
+        self.assertEqual((receipt["codex_effort"],receipt["claude_effort"]),("low","medium"))
+        args=self.parse("run",str(self.proj),"--task","x","--effort","high","--codex-model","m1","--reviewer","claude")
+        self.assertEqual((args.codex_model,args.codex_effort,args.claude_model,args.claude_effort),("m1","high","sonnet","high"))
+        cfg.update(implementer="missing")
+        duo.save(self.proj/".duo/config.json",cfg)
+        with self.assertRaises(duo.Stop):self.parse("run",str(self.proj),"--task","x")
+        cfg.update(implementer="claude-deep")
+        duo.save(self.proj/".duo/config.json",cfg)
+        with self.assertRaises(duo.Stop):self.parse("run",str(self.proj),"--task","x")
+        for bad in ({"implementer":"Bad"},{"base_branch":"a..b"},{"release":{"file":"v","pattern":"no group"}},
+                    {"release":{"file":"../v","pattern":"(x)"}},{"release":{"file":"v"}}):
+            duo.save(self.proj/".duo/config.json",bad)
+            with self.assertRaises(duo.Stop):self.parse("run",str(self.proj),"--task","x")
+    def test_memory(self):
+        cfg=dict(duo.DEFAULTS,task_file="TASK.md",check=["@python"])
+        self.api("config-set",self.proj,data=dict(config=cfg,task="改 note",memory="用 UTF-8\r\n保持简洁"))
+        self.assertEqual(self.api("config-get",self.proj)["memory"],"用 UTF-8\n保持简洁")
+        self.api("config-set",self.proj,data=dict(config=cfg,task="改 note"))
+        self.assertEqual(self.api("config-get",self.proj)["memory"],"用 UTF-8\n保持简洁")
+        for bad in ("x"*8001,"key sk-"+"a"*30,5):
+            self.api("config-set",self.proj,data=dict(config=cfg,memory=bad),code=2)
+        prompts=[]
+        def spy(cmd,cwd,timeout,prompt=None,*a,**k):
+            prompts.append(prompt or "")
+            return self.invoke(cmd,cwd,timeout,prompt,*a,**k)
+        with patch.object(duo,"call",side_effect=spy):duo.run_stage(self.args)
+        self.assertIn("保持简洁",prompts[0])
+        self.assertIn("保持简洁",next(p for p in prompts if "独立审查员" in p))
+        (self.proj/".duo/MEMORY.md").write_text("ghp_"+"a"*30,encoding="utf-8")
+        with self.assertRaises(duo.Stop):duo.run_stage(self.args)
+    def test_projects_and_settings(self):
+        self.assertEqual(self.call("projects"),[])
+        row=self.call("project-open",project=str(self.proj))
+        self.assertEqual((row["name"],row["exists"],row["initialized"]),("有 空格",True,False))
+        other=self.r/"other"
+        other.mkdir()
+        self.call("project-open",project=str(other))
+        self.assertEqual([r["path"] for r in self.call("projects")],[str(other),str(self.proj)])
+        self.call("project-open",project=str(self.r/"missing"),code=2)
+        self.call("project-open",project=str(duo.ROOT),code=2)
+        self.call("project-forget",project=str(other))
+        self.assertEqual(len(self.call("projects")),1)
+        self.assertEqual(self.call("setting-get",key="update.auto"),{"value":None})
+        self.call("setting-set",key="update.auto",value={"on":True})
+        self.assertEqual(self.call("setting-get",key="update.auto"),{"value":{"on":True}})
+        self.call("setting-set",key="Bad Key",value=1,code=2)
+        self.call("runs",limit=-1,code=2)
+        self.call("events",id="last",after="x",code=2)
+    def test_serve(self):
+        reqs=[{"id":1,"method":"version"},{"id":2,"method":"nope"},"not json",{"id":3,"method":"projects"},
+              {"id":4,"method":"config-get","params":{"project":str(self.proj)}},{"id":5,"method":"watch","params":{"id":"bad"}}]
+        raw="\n".join(r if isinstance(r,str) else json.dumps(r) for r in reqs)+"\n"
+        out=io.StringIO()
+        with patch.object(duo,"prepare_environment"):
+            duo.serve(io.BytesIO(raw.encode()),out)
+        lines=[json.loads(l) for l in out.getvalue().splitlines()]
+        self.assertEqual(lines[0],{"event":"ready","version":duo.__version__})
+        by={l.get("id"):l for l in lines[1:]}
+        self.assertEqual(by[1]["result"]["version"],duo.__version__)
+        self.assertIn("未知方法",by[2]["error"])
+        self.assertEqual(by[None]["error"],"无效请求")
+        self.assertEqual(by[3]["result"],[])
+        self.assertFalse(by[4]["result"]["initialized"])
+        self.assertIn("格式",by[5]["error"])
+    def test_watcher(self):
+        run=self.r/"state/runs/20260101-000000-0000abcd"
+        run.mkdir(parents=True)
+        (run/"events.jsonl").write_bytes(b'{"n":1}\n{"n":2}\n{"n":3')
+        got=[]
+        w=duo.Watcher(got.append)
+        self.assertEqual(w.start("last",after=1),{"run":run.name})
+        time.sleep(0.5)
+        with (run/"events.jsonl").open("ab") as f:f.write(b'}\n')
+        duo.save(run/"status.json",{"state":"passed","round":1})
+        time.sleep(0.7)
+        w.stop()
+        events=[g for g in got if g["event"]=="run-event"]
+        self.assertEqual([(e["seq"],e["data"]) for e in events],[(2,{"n":2}),(3,{"n":3})])
+        statuses=[g for g in got if g["event"]=="run-status"]
+        self.assertEqual(statuses[-1]["data"]["status"],{"state":"passed","round":1})
+        with self.assertRaises(duo.Stop):w.start("last",after=-1)
+    def test_github_slug(self):
+        for url,slug in (("https://github.com/a/b.git","a/b"),("git@github.com:a-b/c.d.git","a-b/c.d"),
+                         ("https://github.com/a/b","a/b"),("https://gitlab.com/a/b",None),("",None)):
+            self.assertEqual(duo.github_slug(url),slug)
+    def test_git_flow(self):
+        import subprocess as sp, shutil
+        if not shutil.which("git"):self.skipTest("git missing")
+        g=lambda cwd,*a:sp.run(["git",*a],cwd=cwd,check=True,capture_output=True,text=True).stdout.strip()
+        origin=self.r/"origin.git"
+        g(self.r,"init","-q","--bare","-b","main",str(origin))
+        g(self.proj,"init","-q","-b","main")
+        for k,v in (("user.name","T"),("user.email","t@e"),("commit.gpgsign","false"),("tag.gpgsign","false")):
+            g(self.proj,"config",k,v)
+        (self.proj/"ver.py").write_text('VERSION = "1.2.3"\n')
+        g(self.proj,"add","-A")
+        g(self.proj,"commit","-qm","init")
+        g(self.proj,"remote","add","origin",str(origin))
+        g(self.proj,"push","-q","origin","main")
+        duo.init_project(self.proj)
+        cfg=duo.read(self.proj/".duo/config.json")
+        cfg.update(check=["@python"],release={"file":"ver.py","pattern":'VERSION = "([^"]+)"'})
+        duo.save(self.proj/".duo/config.json",cfg)
+        st=self.call("git-status",project=str(self.proj))
+        self.assertEqual((st["repo"],st["branch"],st["base"],st["dirty"],st["release"]),(True,"main","main",[],True))
+        self.call("git-commit",project=str(self.proj),message="x",code=2)
+        self.call("git-branch",project=str(self.proj),name="main",code=2)
+        self.call("git-branch",project=str(self.proj),name="bad..name",code=2)
+        self.old.write_text("dirty")
+        self.call("git-branch",project=str(self.proj),name="feat/x",code=2)
+        self.old.write_bytes(b"original")
+        self.assertEqual(self.call("git-branch",project=str(self.proj),name="feat/x")["branch"],"feat/x")
+        self.call("git-commit",project=str(self.proj),message="x",code=2)
+        self.args.task_file=None
+        duo.run_stage(self.args)
+        run=self.folder()
+        self.call("git-commit",project=str(self.proj),message="x",run=run.name,code=2)
+        duo.apply(run)
+        self.call("git-commit",project=str(self.proj),message="ghp_"+"a"*30,run=run.name,code=2)
+        done=self.call("git-commit",project=str(self.proj),message="改 note",run=run.name)
+        self.assertEqual((done["branch"],sorted(done["files"]),done["pushed"]),("feat/x",["new.txt","note.md"],True))
+        self.assertEqual(g(origin,"log","-1","--format=%s","feat/x"),"改 note")
+        self.call("git-pr",project=str(self.proj),title="t",code=2)
+        info=self.call("release-info",project=str(self.proj))
+        self.assertEqual((info["version"],info["tag"],info["exists"]),("1.2.3","v1.2.3",False))
+        self.call("release",project=str(self.proj),tag="v9.9.9",code=2)
+        g(self.proj,"tag","v1.2.3","HEAD")
+        self.assertTrue(self.call("release",project=str(self.proj),tag="v1.2.3")["exists"])
+        self.assertEqual(g(origin,"rev-parse","v1.2.3^{commit}"),g(origin,"rev-parse","main"))
+        self.call("release",project=str(self.proj),tag="v1.2.3",code=2)
+        cfg.pop("release")
+        duo.save(self.proj/".duo/config.json",cfg)
+        self.call("release-info",project=str(self.proj),code=2)
     def test_versions_match(self):
         root=Path(duo.__file__).resolve().parent
         desk=root/"desktop"
