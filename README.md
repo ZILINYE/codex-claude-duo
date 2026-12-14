@@ -1,0 +1,119 @@
+# Duo · Codex 与 Claude Code 双模型协作器
+
+一个项目目录、一项阶段任务、一条验收命令。Codex 写代码或文档，Claude 负责独立审查，Python 负责调度和判定是否允许交付。项目中不必预装 Duo，也不要求初始化 Git。适合逐阶段交付源码、测试、技术文档和数据处理脚本。
+
+[从零部署](DEPLOY.md) · [阶段任务模板](TASK.md) · [离线测试](test_duo.py)
+
+默认在项目副本中工作。测试通过后，Claude 根据任务和差异提出修改意见或批准。批准后再复测，默认保留结果供你检查。只有显式指定 `--apply` 才会自动写回。
+
+## 1　准备与一键部署
+
+已配置 GitHub 私有仓库访问权限时，从终端运行以下命令。如果选择下载 ZIP，解压后进入包含 `duo.py` 的目录即可。
+
+```sh
+git clone https://github.com/ZILINYE/codex-claude-duo.git
+cd codex-claude-duo
+```
+
+需要 Python 3.10 或更高版本。如果两个官方 CLI 已装好，可直接复用。否则需要 Node.js LTS 与 npm，setup 会把缺少的 CLI 安装到当前用户的 ~/.atlas-duo/tools，不请求管理员权限，也不替换系统版本。Git 项目建议另装 Git，Windows 推荐安装 Git for Windows。首次登录可能需要浏览器确认。
+
+Linux 或 macOS
+
+```sh
+sh setup.sh
+python3 duo.py doctor
+```
+
+Windows PowerShell 或命令提示符
+
+```powershell
+.\setup.cmd
+py -3 duo.py doctor
+```
+
+Windows 如果只有 python 命令，把 py -3 换成 python。两个启动程序都等价于执行 duo.py setup --login。只取单文件也可以用 python3 duo.py setup --login。setup 会联网下载安装缺失的官方 npm 包及其依赖，复用已有登录。若不想自动安装，用 doctor 检查，再手工安装。命令前缀可改用 duo.py 的绝对路径。
+
+doctor 不发模型请求。它检查 CLI、订阅登录方式、关键选项和一次无网络的沙盒命令。本地登录状态可能尚未反映云端过期，实际调用以 demo 为准。不要把 API Key 放进命令、任务文件或项目中。使用 ChatGPT 及 Claude 订阅会消耗各自的额度，工具不会主动配置按量 API，账号内另行开启的超额付费需自行留意。
+
+## 2　第一次真实联调
+
+使用空目录。以下两条按平台选一条。demo 会消耗少量模型额度，请勿把它当作免费连通性检查。
+
+```sh
+python3 duo.py demo "../duo-example" --rounds 1 --effort medium --apply
+```
+
+```powershell
+py -3 duo.py demo "..\duo-example" --rounds 1 --effort medium --apply
+```
+
+验收通过后目录内应有 answer.txt，内容为 42 和一个换行。想完全离线验证调度逻辑，可运行 python3 -B test_duo.py -q，使用模拟模型响应。
+
+## 3　应用到其他项目
+
+先把 TASK.md 复制成自己的阶段任务文件。测试命令必须放在最后，参数逐个传递，勿把整条命令包成一个字符串。@python 表示启动 Duo 的解释器，在 PowerShell 中请保留引号。仅使用自己信任和审核过的验收程序。
+
+**Python 项目**　允许改动 src 和 tests/unit，独立验收保留在 tests/acceptance。以下示例假设目标项目已经有验收测试。没有这些路径时换成自己的目录。可使用带依赖的虚拟环境解释器启动 Duo。
+
+```sh
+python3 duo.py run "../my-app" --task-file "./TASK.md" --only src --only tests/unit --exclude customer-data --rounds 3 --check "@python" -B -m unittest discover -s tests/acceptance -v
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3 duo.py run "..\my-app" --task-file ".\TASK.md" --only src --only tests/unit --rounds 3 --check "@python" -B -m unittest discover -s tests/acceptance -v
+```
+
+**Node 项目**　使用现成的 Node 内建测试，示范允许自动写回。项目若依赖 node_modules，先准备独立、可信的测试环境。工具不会将依赖目录复制到副本。
+
+```sh
+python3 duo.py run "../node-app" --task "修正日期跨年时周序号错误，保持接口兼容" --only src --apply --check node --test tests/calendar.test.js
+```
+
+**文档任务**　生成并审查，不宣称测试通过，禁止自动写回。
+
+```sh
+python3 duo.py run "../doc-example" --task "写一份中文 README.md，介绍 CSV 转 JSON 的字段映射、空值规则和示例" --only README.md --review-only
+```
+
+## 4　如何无人值守跑完一个阶段
+
+1. 将本地项目复制到本次运行目录的 base 和 work，保留未提交的文本改动。Codex 只在 work 中实现。默认工作区写入、禁用搜索、限制工作区联网，不使用绕过沙盒参数。
+2. 按 --only 检查实际变更；未设置时允许整个已纳入副本的项目。检查始终以初始文件为基线。--only 限制交付范围，不能限制读取。--exclude 按文件名或目录名匹配所有层级，可重复指定。
+3. 在全新临时副本中用 Codex 沙盒运行验收命令。失败会把有限长度的测试输出交给 Codex 继续修复。验收进程产生的文件不交付。
+4. Claude 在独立空目录中接收任务、验收命令、测试状态、所有可交付的文本差异，包括新增文件。禁用内置工具与外部 MCP，要求结构化回复。Claude 看不到完整未改动源码，审查范围受此限制。
+5. Claude 要求修复时反馈给 Codex。审查通过后再次执行验收并校验文件哈希。任一阶段超时、异常、额度耗尽或超过轮次时停止，退出码为 2。成功退出码为 0。
+6. 默认最多 3 轮。CLI 默认模型负责实现，Claude 使用 sonnet，双方 high。快速修改用 --effort medium。可分别通过 --codex-model 与 --claude-model 指定自己账号可用的模型。--timeout 默认每次模型调用 1200 秒，--test-timeout 默认每次验收 180 秒。轮数限制不等于金额上限。
+7. 终端需保持运行。远程 Linux 可先运行 tmux new -s duo，再执行任务，按 Ctrl+B 后按 D 离开，使用 tmux attach -t duo 返回。不会安装定时任务或常驻服务。
+
+## 5　结果、续审和恢复
+
+运行时打印 ID 和路径。默认位置为用户主目录的 .atlas-duo/runs/运行ID。work 是成果，base 是原始副本，另有每轮日志、差异和审查 JSON。通过后生成 receipt.json。使用 --apply 会自动写回通过测试和审查的文本。默认需检查后手工执行以下命令，将 RUN_ID 替换为实际编号。
+
+```sh
+python3 duo.py apply RUN_ID
+```
+
+写回前会复核原目录和工作副本的文件内容。原项目发生变化会阻止写回。不自动删除文件、提交、推送或上线。每个文件单独替换，多文件写入不是一个事务。磁盘故障或同时编辑可能导致部分写入，请先用 Git 或备份保护重要项目。恢复时对照 base 和 receipt.json 选择性还原，新增文件另行处理。不要把来源不明的运行目录用于 apply 或 resume。
+
+Claude 审查中断且留有 pending.json 时，可以重新登录并续审。续审会重新测试，不重复调用已经完成的首轮 Codex，也不会自动写回。只执行自己创建的任务，因为续审会再次运行已保存的验收命令。
+
+```sh
+python3 duo.py login claude
+python3 duo.py resume RUN_ID
+python3 duo.py apply RUN_ID
+```
+
+Codex 登录过期用 python3 duo.py login codex。其他阶段中断可查看工作副本和日志后重新运行。若 sandbox 失败，检查版本、系统初始化和权限。Windows 原生环境无法启用沙盒时，可在 WSL2 的 Linux 环境安装和登录两边的 CLI。绝不自动降级为无隔离运行。
+
+## 6　范围与隐私
+
+- 仅在可信项目中使用。CLI 会向各自模型服务发送任务和相关材料。不要把含有客户资料、生产数据或密钥的项目直接交给工具。建议事先准备脱敏目录。常见密钥文件名和部分格式会被拦截，不能覆盖所有秘密。
+- 不读取 .gitignore 的过滤规则。内置排除 .git、.claude、.codex、.env 系列、常见凭据、缓存、依赖与构建目录、链接等，完整清单见 duo.py。需要的排除项自行用 --exclude 增补。用户目录下保留副本与日志，请按需清理。
+- 支持文本新增与修改，不自动交付删除、改名、文件权限变更或二进制改动。默认最多 4000 个文件、80 MB、单个变更文件 800 KB、审查 JSON 180 KB。无权访问的目录应提前排除。大项目按模块分阶段。
+- 这是一套命令行工作流，不能替代隔离虚拟机。沙盒仍可能具有项目以外的读取能力。禁止传入不信任的仓库、未知测试程序或不明命令。不要以 root 或管理员身份运行。
+- Windows 入口使用 .cmd，自动识别 py 或 python。模型调用以原生可执行文件或 Node 入口传参。自定义验收程序请用可执行文件，勿用 shell 别名、管道或批处理字符串。写回新文件需要支持硬链接的本地文件系统，例如 NTFS。
+- macOS 和 Debian 已用模拟响应验证调度。Debian CT 还完成一次真实双模型小样。macOS 的真实联调仅完成 Codex 和首次验收。Windows 仅核对启动逻辑并模拟 npm 入口路径，尚未实机验证。
+
+[Codex CLI](https://developers.openai.com/codex/cli/) · [Codex Windows 沙盒](https://developers.openai.com/codex/windows/) · [Claude Code 安装](https://code.claude.com/docs/en/setup) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
