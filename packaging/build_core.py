@@ -19,8 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 # Standard-library parts duo.py never imports; leaving them out keeps the bundle small.
 EXCLUDE = ["tkinter", "_tkinter", "turtle", "turtledemo", "idlelib", "pydoc_data", "lib2to3", "ensurepip",
-           "venv", "test", "unittest", "doctest", "xmlrpc", "sqlite3", "_sqlite3", "curses", "_curses",
-           "multiprocessing", "asyncio", "email", "http", "urllib", "xml", "html", "ftplib", "smtplib"]
+           "test", "unittest", "sqlite3", "_sqlite3", "curses", "_curses", "xmlrpc"]
 
 
 def target():
