@@ -1,8 +1,10 @@
 #!/bin/sh
 # Duo 一行安装：克隆固定版本，然后运行 setup。
+# Duo one-line install: clone a pinned version, then run setup.
 #   curl -fsSL https://raw.githubusercontent.com/ZILINYE/codex-claude-duo/v1.1/install.sh | sh
-# 可选环境变量：DUO_VERSION（tag，默认 v1.1）、DUO_SRC（安装目录，默认 ~/codex-claude-duo）。
+# 可选环境变量 / Optional env: DUO_VERSION（tag，默认 v1.1）、DUO_SRC（安装目录，默认 ~/codex-claude-duo）。
 # 整个脚本包在 main 中，下载中断时不会执行半截内容。
+# Everything runs inside main, so a partial download never runs half a script.
 set -eu
 
 main() {

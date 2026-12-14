@@ -1,5 +1,7 @@
 # Duo · Codex 与 Claude Code 双模型协作器
 
+中文 | [English](README.en.md)
+
 一个项目目录、一项阶段任务、一条验收命令。Codex 写代码或文档，Claude 负责独立审查，Python 负责调度和判定是否允许交付。项目中不必预装 Duo，也不要求初始化 Git。适合逐阶段交付源码、测试、技术文档和数据处理脚本。
 
 [从零部署](DEPLOY.md) · [阶段任务模板](TASK.md) · [离线测试](test_duo.py) · [安全说明](SECURITY.md) · MIT 许可证
@@ -16,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/ZILINYE/codex-claude-duo/v1.1/insta
 
 脚本把固定版本 v1.1 克隆到 ~/codex-claude-duo（可用 DUO_SRC 修改），再运行 setup.sh。重复运行即可升级；指定版本用 DUO_VERSION。Windows 请按下面的步骤手动克隆。
 
-已配置 GitHub 私有仓库访问权限时，从终端运行以下命令。如果选择下载 ZIP，解压后进入包含 `duo.py` 的目录即可。
+也可以手动克隆，无需登录 GitHub。如果选择下载 ZIP，解压后进入包含 `duo.py` 的目录即可。
 
 ```sh
 git clone https://github.com/ZILINYE/codex-claude-duo.git

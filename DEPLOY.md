@@ -1,5 +1,7 @@
 # Duo 命令行部署教程
 
+中文 | [English](DEPLOY.en.md)
+
 以下命令均以普通用户运行。从零开始时先完成第 1 至 3 步，再接入实际项目。工具目录与目标项目请分开放置。
 
 ## 1. 准备环境
@@ -7,13 +9,13 @@
 | 组件 | 用途 |
 | --- | --- |
 | [Python 3.10 或更新版本](https://www.python.org/downloads/) | 运行脚本和离线测试，无需 pip 安装依赖 |
-| [Git](https://git-scm.com/downloads) | 克隆、更新本私有仓库。下载 ZIP 可跳过克隆 |
+| [Git](https://git-scm.com/downloads) | 克隆、更新本仓库。下载 ZIP 可跳过克隆 |
 | curl | Linux 和 macOS 下载官方安装器时使用。Windows 使用自带的 PowerShell |
 | ChatGPT 与 Claude 账号 | 分别在官方 Codex 和 Claude Code 中完成订阅登录 |
 
 不再需要 Node.js。只有官方安装器失败时，setup 才会改用 npm（需 Node.js LTS）把 CLI 安装到 `~/.atlas-duo/tools`。
 
-登录具有本仓库读取权限的 GitHub 账号。下文使用 HTTPS 克隆。如果你已经安装 GitHub CLI，也可用 `gh auth login` 完成登录，再执行 `gh repo clone ZILINYE/codex-claude-duo`。不要将访问令牌写入克隆地址。
+本仓库公开，克隆和一行安装都不需要登录 GitHub。
 
 ## 2. 克隆并初始化
 
@@ -81,7 +83,7 @@ duo init "../my-project"
 
 init 会在项目中创建 `.duo/config.json` 和 `.duo/TASK.md`，并根据 pytest、unittest 或 package.json 的 test 脚本推荐验收命令。`.duo` 目录不会被复制，也不会发送给模型。
 
-1. 在 `.duo/TASK.md` 中写明目标、验收标准和禁止事项，写法参考 [TASK.md](TASK.md)。
+1. 在 `.duo/TASK.md` 中写明目标、验收标准和禁止事项，写法参考 [TASK.md](TASK.md)（英文模板见 [TASK.en.md](TASK.en.md)）。
 2. 在 `.duo/config.json` 中核对 `check` 和 `only`。下面是一个完整示例：
 
 ```json
@@ -130,7 +132,7 @@ duo run "../my-project" --task-file "./TASK.md" --only src --only tests/unit --r
 
 | 现象 | 处理 |
 | --- | --- |
-| GitHub 提示找不到仓库 | 核对当前 GitHub 账号和私有仓库访问权限 |
+| 一行安装提示找不到版本 | 核对 `DUO_VERSION` 的拼写，可用的版本见仓库的 Releases 页面 |
 | 找不到 `duo` 命令 | 把 `~/.local/bin` 加入 PATH 后重开终端，或改用 `python3 duo.py` |
 | 官方安装器失败 | 多为网络或代理拦截。按官方文档手动安装两个 CLI 后运行 `duo doctor`；或安装 Node.js LTS，再运行 setup 改用 npm |
 | 本地显示已登录，Claude 审查仍提示过期 | 执行 `duo login claude`。有 pending.json 时运行 `duo resume`，续审后需手动写回 |
