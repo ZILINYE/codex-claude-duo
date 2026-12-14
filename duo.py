@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import stat
@@ -19,7 +20,17 @@ import tempfile
 WIN = os.name == "nt"
 ROOT = Path(os.environ.get("DUO_HOME", Path.home() / ".atlas-duo")).expanduser().resolve()
 TOOLS = ROOT / "tools"
+ORIG_PATH = os.environ.get("PATH", "")
 PACKAGES = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code"}
+# Official native installers (no Node.js). Script URL without extension, shell for the .sh variant.
+NATIVE = {"codex": ("https://chatgpt.com/codex/install", "sh"), "claude": ("https://claude.ai/install", "bash")}
+RUNID = re.compile(r"\d{8}-\d{6}-[a-f0-9]{8}")
+OPTIONAL = type(None)
+CONFIG = {"task_file":(str,), "only":(list,), "exclude":(list,), "check":(list,OPTIONAL), "review_only":(bool,),
+          "python":(str,OPTIONAL), "rounds":(int,), "effort":(str,), "codex_model":(str,OPTIONAL),
+          "claude_model":(str,), "timeout":(int,), "test_timeout":(int,)}
+DEFAULTS = dict(only=[], exclude=[], check=None, review_only=False, python=None, rounds=3, effort="high",
+                codex_model=None, claude_model="sonnet", timeout=1200, test_timeout=180)
 LIMIT = 180_000
 SKIP = {".git", ".hg", ".svn", ".codex", ".claude", ".duo", ".atlas-duo", ".ssh",
         ".aws", ".azure", ".gnupg", ".kube", ".config", ".vscode", ".idea", "node_modules",
@@ -114,7 +125,7 @@ def call(cmd, cwd, timeout, prompt=None, logfile=None, test=False, allow_error=F
         logfile.write_text(both,encoding="utf-8")
     if proc.returncode and not allow_error:
         if logfile and logfile.name.endswith("-claude.log") and any(x in both.lower() for x in ("oauth session expired","failed to authenticate","not logged in","please run /login")):
-            raise Stop("Claude 登录已失效，请运行 duo.py login claude，然后 duo.py resume "+logfile.parent.name)
+            raise Stop("Claude 登录已失效，请运行 duo login claude，然后 duo resume "+logfile.parent.name)
         raise Stop(f"{Path(cmd[0]).name} 退出码 {proc.returncode}。"+("查看 "+str(logfile) if logfile else "请核对登录、CLI 版本和沙盒配置。"))
     return proc.returncode,stdout,both
 
@@ -122,17 +133,47 @@ def sandbox(codex):
     return codex+["sandbox","-c",'permissions.duocheck.extends=":workspace"',
                   "-c","permissions.duocheck.network.enabled=false","--permission-profile","duocheck","--"]
 
+def install_cli(missing):
+    """Official native installers first (no Node.js); npm into TOOLS only as a fallback."""
+    # The original PATH lets the installers add their bin directory to the user's shell profile.
+    env=dict(env_for(),PATH=ORIG_PATH or os.environ.get("PATH",""),CODEX_NON_INTERACTIVE="1")
+    ROOT.mkdir(parents=True,exist_ok=True,mode=0o700)
+    left=[]
+    for k in missing:
+        url,shell=NATIVE[k]
+        log("安装官方原生版",k)
+        try:
+            if WIN:
+                ps=shutil.which("powershell.exe")
+                require(ps,"找不到 PowerShell。")
+                rc=sp.call([ps,"-NoProfile","-ExecutionPolicy","Bypass","-Command",f"irm {url}.ps1 | iex"],cwd=ROOT,env=env)
+            else:
+                curl,sh=shutil.which("curl"),shutil.which(shell)
+                require(curl and sh,"缺少 curl 或 "+shell+"。")
+                with tempfile.TemporaryDirectory(dir=ROOT) as d:
+                    script=Path(d)/"install.sh"
+                    call([curl,"-fsSL","--proto","=https","-o",str(script),url+".sh"],ROOT,300)
+                    rc=sp.call([sh,str(script)],cwd=ROOT,env=env)
+        except Stop as ex:
+            log("原生安装失败",k,ex)
+            rc=1
+        if rc or not command(k):
+            left.append(k)
+    if left:
+        npm=command("npm")
+        require(npm,"未能安装 "+"、".join(left)+"。请按官方文档手动安装，或安装 Node.js LTS 后重试。")
+        tools=ROOT/"tools"
+        tools.mkdir(exist_ok=True)
+        log("改用 npm 安装到用户目录",tools,left)
+        call(npm+["install","--prefix",str(tools),"--include=optional","--no-fund","--no-audit"]+
+             [PACKAGES[k]+"@latest" for k in left],ROOT,600,logfile=ROOT/"install.log")
+
 def ready(install=False, login=False, check=True):
     missing=[x for x in PACKAGES if not command(x)]
     if missing and install:
-        npm=command("npm")
-        require(npm,"安装缺失 CLI 需先安装 Node.js LTS（含 npm），也可自行预装两个 CLI。")
-        TOOLS.mkdir(exist_ok=True)
-        log("安装到用户目录",TOOLS,missing)
-        call(npm+["install","--prefix",str(TOOLS),"--include=optional","--no-fund","--no-audit"]+
-             [PACKAGES[k]+"@latest" for k in missing],ROOT,600,logfile=ROOT/"install.log")
+        install_cli(missing)
     cmds={k:command(k) for k in PACKAGES}
-    require(all(cmds.values()),"缺少 Codex 或 Claude Code。请运行 duo.py setup。")
+    require(all(cmds.values()),"缺少 Codex 或 Claude Code。请运行 setup，或重开终端后再试。")
     for k,c in cmds.items():
         log(k,call(c+["--version"],ROOT,30)[1].strip()[:100])
     c,a=cmds["codex"],cmds["claude"]
@@ -232,9 +273,11 @@ def verdict(raw):
     return data
 
 def apply(run):
+    require((run/"receipt.json").is_file(),"运行 "+run.name+" 没有批准记录。")
     receipt=read(run/"receipt.json")
     require(receipt["status"] in ("passed","reviewed_only"),"没有批准记录。")
     root=Path(receipt["project"])
+    log("写回运行",run.name,"→",root)
     extra=set(receipt["exclude"])
     work=run/"work"
     old,new=receipt["before"],receipt["after"]
@@ -266,6 +309,156 @@ def apply(run):
     save(run/"applied.json",todo)
     log("写回完成，未提交或推送。原始文件保留在",run/"base")
 
+def find_run(key):
+    """Run folder for an ID, or the newest run for 'last'."""
+    if key=="last":
+        found=run_dirs()
+        require(found,"还没有运行记录。")
+        return found[-1]
+    require(RUNID.fullmatch(key),"运行 ID 格式错误。")
+    return ROOT/"runs"/key
+
+def run_dirs():
+    runs=ROOT/"runs"
+    return sorted(p for p in runs.iterdir() if p.is_dir() and RUNID.fullmatch(p.name)) if runs.is_dir() else []
+
+def show_runs(limit=15):
+    def info(run):
+        def get(name,*keys):
+            try:
+                value=read(run/name)
+                for k in keys:
+                    value=value[k]
+                return value
+            except (OSError,ValueError,KeyError,TypeError):
+                return None
+        receipt=get("receipt.json","status")
+        if (run/"applied.json").exists():
+            state="已写回"
+        elif receipt:
+            state="通过，待写回" if receipt=="passed" else "仅审查，待写回"
+        elif (run/"pending.json").exists():
+            state="审查中断，可续审"
+        else:
+            state="未通过或中断"
+        project=get("receipt.json","project") or get("pending.json","args","project") or get("meta.json","project") or "-"
+        return state,project
+    runs=run_dirs()[-limit:]
+    if not runs:
+        log("还没有运行记录。")
+    for run in runs:
+        state,project=info(run)
+        log(run.name,f"{state:<10}",project)
+
+def check_project(project):
+    require(project!=Path.home() and project.parent!=project and not ROOT.is_relative_to(project) and not project.is_relative_to(ROOT),"请选独立项目目录，勿使用主目录、磁盘根目录或工具状态目录。")
+
+def detect(project):
+    """Suggest an acceptance command from common project files; None when unsure."""
+    def text(name):
+        try:
+            return (project/name).read_text(encoding="utf-8-sig")
+        except (OSError,UnicodeDecodeError):
+            return ""
+    if (project/"pytest.ini").is_file() or (project/"conftest.py").is_file() or "[tool.pytest" in text("pyproject.toml") or "[tool:pytest]" in text("setup.cfg"):
+        return ["@python","-B","-m","pytest","-q"]
+    if (project/"tests").is_dir() and any((project/"tests").glob("test*.py")):
+        return ["@python","-B","-m","unittest","discover","-s","tests","-v"]
+    try:
+        scripts=read(project/"package.json").get("scripts") if (project/"package.json").is_file() else None
+    except (OSError,ValueError,AttributeError):
+        scripts=None
+    test=scripts.get("test") if isinstance(scripts,dict) else None
+    if isinstance(test,str) and test.strip() and "no test specified" not in test:
+        return ["npm","test"]
+    return None
+
+def init_project(project):
+    project=Path(project).expanduser().resolve()
+    require(project.is_dir(),"项目目录不存在 "+str(project))
+    check_project(project)
+    d=project/".duo"
+    require(not (d/"config.json").exists(),"已存在 "+str(d/"config.json")+"，直接编辑即可。")
+    check=detect(project)
+    d.mkdir(exist_ok=True)
+    task=d/"TASK.md"
+    if not task.exists():
+        template=Path(__file__).with_name("TASK.md")
+        task.write_text(template.read_text(encoding="utf-8") if template.is_file() else "# 本阶段交付目标\n",encoding="utf-8")
+    save(d/"config.json",dict(task_file="TASK.md",only=[],exclude=[],check=check,review_only=False,python=None,
+                              rounds=3,effort="high",codex_model=None,claude_model="sonnet"))
+    log("已创建",d/"config.json","和",task)
+    log("验收命令",json.dumps(check,ensure_ascii=False) if check else "未识别。请在 config.json 填写 check，或把 review_only 设为 true。")
+    log(f'下一步：编辑 TASK.md、核对 check 与 only，然后运行 duo run "{project}"')
+
+def load_config(project):
+    p=project/".duo"/"config.json"
+    if not p.is_file():
+        return {}
+    try:
+        cfg=read(p)
+    except ValueError as ex:
+        raise Stop("配置文件不是有效 JSON "+str(p)) from ex
+    require(isinstance(cfg,dict),"配置文件应为 JSON 对象 "+str(p))
+    def valid(k,v):
+        kinds=CONFIG.get(k)
+        if not kinds or (type(v) is bool and bool not in kinds) or not isinstance(v,kinds):
+            return False
+        if k in ("only","exclude","check") and v is not None:
+            return all(type(s) is str and s for s in v)
+        return k!="effort" or v in ("low","medium","high")
+    bad=[k for k,v in cfg.items() if not valid(k,v)]
+    require(not bad,"配置项无效 "+", ".join(bad)+"。见 README。")
+    def local(s):  # relative executable paths in the config are relative to the project
+        return str(project/s) if ("/" in s or chr(92) in s) and not Path(s).is_absolute() else s
+    if cfg.get("check"):
+        cfg["check"]=[local(cfg["check"][0])]+cfg["check"][1:]
+    if cfg.get("python"):
+        cfg["python"]=local(cfg["python"])
+    return cfg
+
+def prepare(args):
+    """Merge command-line options over .duo/config.json over defaults."""
+    project=Path(args.project).expanduser().resolve()
+    args.project=project
+    cfg={} if args.action=="demo" else load_config(project)
+    for k,v in DEFAULTS.items():
+        if getattr(args,k,None) is None:
+            setattr(args,k,cfg[k] if k in cfg else v)
+    if args.action=="run" and not args.task and not args.task_file:
+        require(cfg,"缺少任务。请使用 --task、--task-file，或先运行 duo init。")
+        args.task_file=project/".duo"/cfg.get("task_file","TASK.md")
+        require(args.task_file.is_file(),"找不到任务文件 "+str(args.task_file))
+    require(1<=args.rounds<=8 and 0<args.timeout<=7200 and 0<args.test_timeout<=3600,"轮次或超时参数无效。")
+    return args
+
+def install_shim(bindir=None):
+    """Write a `duo` launcher into ~/.local/bin; never replaces a file that is not ours."""
+    bindir=Path(bindir or Path.home()/".local/bin")
+    me=Path(__file__).resolve()
+    if WIN:
+        p=bindir/"duo.cmd"
+        text=f'@echo off\r\nrem duo-launcher\r\n"{sys.executable}" -B "{me}" %*\r\n'
+    else:
+        p=bindir/"duo"
+        text=f'#!/bin/sh\n# duo-launcher\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(me))} "$@"\n'
+    if p.is_symlink() or p.exists():
+        try:
+            ours=not p.is_symlink() and "duo-launcher" in p.read_text(encoding="utf-8")
+        except (OSError,UnicodeDecodeError):
+            ours=False
+        if not ours:
+            log("已存在其他 duo 命令，未覆盖",p)
+            return None
+    bindir.mkdir(parents=True,exist_ok=True)
+    p.write_bytes(text.encode("utf-8"))
+    if not WIN:
+        p.chmod(0o700)
+    log("已创建命令",p)
+    if not any(x and Path(x).expanduser()==bindir for x in ORIG_PATH.split(os.pathsep)):
+        log(f"提示：把 {bindir} 加入用户 PATH 后重开终端。" if WIN else f'提示：在 shell 配置中加入 export PATH="{bindir}:$PATH" 后重开终端。')
+    return p
+
 def run_stage(args):
     demo=args.action=="demo"
     if demo:
@@ -283,7 +476,7 @@ def run_stage(args):
     extra={s.casefold() for s in args.exclude}
     require(all(s and "/" not in s and chr(92) not in s for s in extra),"--exclude 使用目录名或文件名。")
     project=Path(args.project).expanduser().resolve()
-    require(project!=Path.home() and project.parent!=project and not ROOT.is_relative_to(project) and not project.is_relative_to(ROOT),"请选独立项目目录，勿使用主目录、磁盘根目录或工具状态目录。")
+    check_project(project)
     require(getattr(args,"resume_id",None) or not demo or not project.exists() or not any(project.iterdir()),"demo 请用空目录。")
     require(not getattr(args,"resume_id",None) or project.is_dir(),"原目录已经移动。")
     project.mkdir(parents=True,exist_ok=True)
@@ -291,7 +484,9 @@ def run_stage(args):
     test=list(args.check or [])
     if test:
         require(not LEAK.search(" ".join(test).encode()),"验收命令含疑似凭据，请移除。")
-        entry=[sys.executable] if test[0]=="@python" else command(test[0])
+        python=getattr(args,"python",None)
+        require(not python or Path(python).is_file(),"找不到 python 解释器 "+str(python))
+        entry=[python or sys.executable] if test[0]=="@python" else command(test[0])
         require(entry,"找不到验收命令。请使用绝对路径或 @python。")
         test=entry+test[1:]
     codex,claude=ready(check=bool(test))
@@ -306,6 +501,7 @@ def run_stage(args):
         previous=read(run/"pending.json")
         require(before==previous["before"] and files(base,True,extra)==before,"原项目已变化，请重新发起任务。")
     else:
+        save(run/"meta.json",dict(project=str(project)))
         copy_files(project,base,before)
         copy_files(base,work,before)
     def snapshot():
@@ -384,9 +580,43 @@ def run_stage(args):
         if args.apply:
             apply(run)
         else:
-            log("尚未写回。确认后运行 duo.py apply",runid)
+            log("尚未写回。确认后运行 duo apply",runid)
         return
     raise Stop("轮次上限已到，未通过审批。原项目文件未改。")
+
+def build_parser():
+    parser=argparse.ArgumentParser(prog="duo",description="Codex 实现 → 沙盒测试 → Claude 审查 → 修复复测")
+    sub=parser.add_subparsers(dest="action",required=True)
+    setup=sub.add_parser("setup",help="补装缺失的 CLI、创建 duo 命令并检查登录")
+    setup.add_argument("--login",action="store_true",help="缺少登录时启动官方交互登录")
+    sub.add_parser("doctor",help="只执行环境检查，无模型调用")
+    sub.add_parser("login",help="强制启动指定 CLI 的交互登录").add_argument("cli",choices=list(PACKAGES))
+    sub.add_parser("init",help="在项目中生成 .duo/config.json 与 .duo/TASK.md").add_argument("project",nargs="?",default=".",type=Path)
+    sub.add_parser("runs",help="列出最近的运行记录")
+    sub.add_parser("resume",help="审查中断后续审，恢复时不自动写回").add_argument("id",nargs="?",default="last",help="运行 ID，默认 last（最新一次）")
+    sub.add_parser("apply",help="写回已通过审查的副本").add_argument("id",nargs="?",default="last",help="运行 ID，默认 last（最新一次）")
+    for mode in ("run","demo"):
+        a=sub.add_parser(mode,help="运行一个阶段，读取项目的 .duo/config.json" if mode=="run" else "在空目录运行真实双模型小样")
+        if mode=="run":
+            a.add_argument("project",nargs="?",default=".",type=Path,help="项目目录，默认当前目录")
+            g=a.add_mutually_exclusive_group()
+            g.add_argument("--task")
+            g.add_argument("--task-file",type=Path)
+        else:
+            a.add_argument("project",type=Path)
+        a.add_argument("--only",action="append",help="允许修改的相对路径，可重复")
+        a.add_argument("--exclude",action="append",help="任何层级都忽略的文件或目录名，可重复")
+        a.add_argument("--rounds",type=int,choices=range(1,9))
+        a.add_argument("--timeout",type=int)
+        a.add_argument("--test-timeout",type=int)
+        a.add_argument("--codex-model")
+        a.add_argument("--claude-model")
+        a.add_argument("--effort",choices=["low","medium","high"])
+        a.add_argument("--python",help="@python 使用的解释器，例如项目虚拟环境")
+        a.add_argument("--apply",action="store_true",help="测试、审查和复测通过后自动写回")
+        a.add_argument("--review-only",action="store_true",default=None,help="仅进行审查，不能自动写回")
+        a.add_argument("--check",nargs=argparse.REMAINDER,help="验收命令，须放在最后。@python 表示本解释器")
+    return parser
 
 def main():
     os.umask(0o077)
@@ -394,33 +624,7 @@ def main():
     for stream in (sys.stdout,sys.stderr):
         if hasattr(stream,"reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    parser=argparse.ArgumentParser(description="Codex 实现 → 沙盒测试 → Claude 审查 → 修复复测")
-    sub=parser.add_subparsers(dest="action",required=True)
-    setup=sub.add_parser("setup",help="补装缺失的 CLI 并检查登录")
-    setup.add_argument("--login",action="store_true",help="缺少登录时启动官方交互登录")
-    sub.add_parser("doctor",help="只执行环境检查，无模型调用")
-    sub.add_parser("login",help="强制启动指定 CLI 的交互登录").add_argument("cli",choices=list(PACKAGES))
-    sub.add_parser("resume",help="审查中断后续审，恢复时不自动写回").add_argument("id")
-    sub.add_parser("apply",help="写回已通过审查的副本").add_argument("id")
-    for mode in ("run","demo"):
-        a=sub.add_parser(mode,help="运行一个阶段" if mode=="run" else "在空目录运行真实双模型小样")
-        a.add_argument("project",type=Path)
-        if mode=="run":
-            g=a.add_mutually_exclusive_group(required=True)
-            g.add_argument("--task")
-            g.add_argument("--task-file",type=Path)
-        a.add_argument("--only",action="append",default=[],help="允许修改的相对路径，可重复")
-        a.add_argument("--exclude",action="append",default=[],help="任何层级都忽略的文件或目录名，可重复")
-        a.add_argument("--rounds",type=int,choices=range(1,9),default=3)
-        a.add_argument("--timeout",type=int,default=1200)
-        a.add_argument("--test-timeout",type=int,default=180)
-        a.add_argument("--codex-model")
-        a.add_argument("--claude-model",default="sonnet")
-        a.add_argument("--effort",choices=["low","medium","high"],default="high")
-        a.add_argument("--apply",action="store_true",help="测试、审查和复测通过后自动写回")
-        a.add_argument("--review-only",action="store_true",help="仅进行审查，不能自动写回")
-        a.add_argument("--check",nargs=argparse.REMAINDER,help="验收命令，须放在最后。@python 表示本解释器")
-    args=parser.parse_args()
+    args=build_parser().parse_args()
     ROOT.mkdir(exist_ok=True,parents=True,mode=0o700)
     # Prefer private installs; also find native user-level installs in non-login shells.
     paths=[str(TOOLS/"node_modules/.bin"),str(Path.home()/".local/bin")]
@@ -428,28 +632,34 @@ def main():
         paths+=["/opt/homebrew/bin","/usr/local/bin"]
     if WIN:
         os.environ["NoDefaultCurrentDirectoryInExePath"]="1"
+        if os.environ.get("LOCALAPPDATA"):
+            paths.append(str(Path(os.environ["LOCALAPPDATA"])/"Programs/OpenAI/Codex/bin"))
     paths.extend(x for x in os.environ.get("PATH","").split(os.pathsep) if os.path.isabs(x))
     os.environ["PATH"]=os.pathsep.join(paths)
     if args.action in ("doctor","setup"):
+        if args.action=="setup":
+            install_shim()  # first, so `duo login` etc. work even if a later step stops
         ready(args.action=="setup",getattr(args,"login",False))
         log("环境就绪。状态目录",ROOT)
     elif args.action=="login":
         entry=command(args.cli)
         require(entry,"请先运行 setup。")
         require(sp.call(entry+(["login"] if args.cli=="codex" else ["auth","login"]),cwd=ROOT,env=env_for())==0,"登录未完成。")
+    elif args.action=="init":
+        init_project(args.project)
+    elif args.action=="runs":
+        show_runs()
     elif args.action in ("apply","resume"):
-        require(re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{8}",args.id),"运行 ID 格式错误。")
-        target=ROOT/"runs"/args.id
+        target=find_run(args.id)
         if args.action=="apply":
             apply(target)
         else:
-            require((target/"pending.json").is_file(),"没有可恢复的中断审查。")
+            require((target/"pending.json").is_file(),"运行 "+target.name+" 没有可恢复的中断审查。")
             cfg=read(target/"pending.json")["args"]
-            cfg.update(resume_id=args.id,apply=False)
+            cfg.update(resume_id=target.name,apply=False)
             run_stage(argparse.Namespace(**cfg))
     else:
-        require(0<args.timeout<=7200 and 0<args.test_timeout<=3600,"超时参数无效。")
-        run_stage(args)
+        run_stage(prepare(args))
 
 if __name__=="__main__":
     try:
