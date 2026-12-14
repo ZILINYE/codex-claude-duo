@@ -4,6 +4,7 @@ import argparse, contextlib, io, json, os, sys, tempfile, time, unittest
 from unittest.mock import patch
 import duo
 REAL_CALL=duo.call
+REAL_READY=duo.ready
 
 class TestDuo(unittest.TestCase):
     def setUp(self):
@@ -218,7 +219,7 @@ class TestDuo(unittest.TestCase):
             self.assertTrue(result["error"])
         return result
     def test_api_version(self):
-        self.assertEqual(self.api("version"),{"api":1})
+        self.assertEqual(self.api("version"),{"api":1,"version":"1.2.0","frozen":False})
         self.api("runs","--limit","bad",code=2)
         self.api("config-get",code=2)
         with patch.object(sys,"version_info",(3,9)):
@@ -457,4 +458,95 @@ class TestDuo(unittest.TestCase):
             fake.WaitForSingleObject=lambda h,ms:0
             self.assertFalse(duo.live({"state":"running","pid":4242}))
         self.assertEqual(fake.closed,[4242,4242])
+
+    def freeze(self):
+        self.stack.enter_context(patch.object(duo,"FROZEN",True))
+        self.stack.enter_context(patch.object(sys,"executable",str(self.r/"Duo App/duo-core.exe")))
+
+    def test_frozen_shims(self):
+        self.freeze()
+        with patch.object(duo,"WIN",False),patch.object(sys,"executable","/opt/Duo App/duo-core"):
+            p=duo.install_shim(self.r)
+            self.assertEqual(p.name,"duo")
+            self.assertEqual(p.read_text(encoding="utf-8").splitlines()[-1],'exec "/opt/Duo App/duo-core" "$@"')
+        with patch.object(duo,"WIN",True):
+            p=duo.install_shim(self.r)
+            self.assertEqual(p.name,"duo.cmd")
+            self.assertEqual(p.read_text(encoding="utf-8").splitlines()[-1],f'"{sys.executable}" %*')
+
+    def test_python_interpreter(self):
+        configured=str(self.proj/".venv/bin/python")
+        with patch.object(duo.shutil,"which") as which:
+            self.assertEqual(duo.python_interpreter(),[sys.executable])
+            self.assertEqual(duo.python_interpreter(configured),[configured])
+            self.freeze()
+            self.assertEqual(duo.python_interpreter(configured),[configured])
+            which.assert_not_called()
+        with patch.object(duo,"WIN",True):
+            choices={"python3":"first","python":"second","py":"launcher"}
+            with patch.object(duo.shutil,"which",side_effect=choices.get):
+                self.assertEqual(duo.python_interpreter(),["first"])
+                choices.pop("python3")
+                self.assertEqual(duo.python_interpreter(),["second"])
+                choices.pop("python")
+                self.assertEqual(duo.python_interpreter(),["py","-3"])
+                with patch.object(duo,"WIN",False),self.assertRaisesRegex(duo.Stop,"python"):
+                    duo.python_interpreter()
+                choices.clear()
+                with self.assertRaisesRegex(duo.Stop,"config.json.*python"):
+                    duo.python_interpreter()
+
+    def test_frozen_run_and_demo(self):
+        self.freeze()
+        with patch.object(duo,"WIN",True),patch.object(duo.shutil,"which",side_effect={"py":"py.exe"}.get),\
+             patch.object(duo,"stage") as stage:
+            self.args.check=["@python","-B","test_duo.py"]
+            self.runone()
+            self.assertEqual(stage.call_args.args[5],["py","-3","-B","test_duo.py"])
+            duo.run_stage(self.parse("demo",str(self.r/"demo")))
+            self.assertEqual(stage.call_args.args[5][:5],["py","-3","-I","-B","-c"])
+
+    def test_frozen_sandbox(self):
+        self.freeze()
+        duo.ROOT.mkdir()
+        output=json.dumps(self.api("version"))
+        def respond(cmd,*args,**kw):
+            if "sandbox" in cmd:
+                self.assertEqual(cmd[cmd.index("--")+1:],[sys.executable,"api","version"])
+                self.assertTrue(kw["test"])
+                return 0,output,output
+            if "--help" in cmd:
+                return 0,"","--ephemeral --ignore-user-config --sandbox --json --safe-mode --json-schema --effort --strict-mcp-config --tools --verbose stream-json"
+            return 0,'{"loggedIn":true,"authMethod":"claude.ai"}',"ChatGPT"
+        with patch.object(duo,"command",side_effect=lambda name:[name]),patch.object(duo,"call",side_effect=respond),\
+             patch.object(duo,"codex_overrides",return_value=[]):
+            REAL_READY()
+            output="duo-ok"
+            with self.assertRaisesRegex(duo.Stop,"沙盒自检失败"):
+                REAL_READY()
+
+    def test_frozen_init(self):
+        self.freeze()
+        expected=Path(__file__).with_name("TASK.md").read_text(encoding="utf-8")
+        self.assertEqual(duo.TASK_TEMPLATE,expected)
+        with patch.object(duo,"__file__",str(self.r/"duo.py")):
+            duo.init_project(self.proj)
+            self.assertEqual((self.proj/".duo/TASK.md").read_text(encoding="utf-8"),expected)
+            (self.r/"TASK.md").write_text("自定义模板",encoding="utf-8")
+            other=self.r/"other"
+            other.mkdir()
+            duo.init_project(other)
+            self.assertEqual((other/".duo/TASK.md").read_text(encoding="utf-8"),"自定义模板")
+
+    def test_frozen_version(self):
+        self.freeze()
+        out=io.StringIO()
+        with patch.object(sys,"argv",["duo","--version"]),patch.object(os,"umask"),\
+             contextlib.redirect_stdout(out),self.assertRaises(SystemExit) as ex:
+            duo.main()
+        self.assertEqual(ex.exception.code,0)
+        self.assertEqual(out.getvalue().strip(),"1.2.0")
+        self.assertEqual(self.api("version"),{"api":1,"version":"1.2.0","frozen":True})
+        self.assertFalse(duo.ROOT.exists())
+
 if __name__=="__main__":unittest.main()

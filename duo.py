@@ -20,6 +20,8 @@ import threading
 import time
 import unicodedata
 
+FROZEN = bool(getattr(sys, "frozen", False))
+__version__ = "1.2.0"
 WIN = os.name == "nt"
 ROOT = Path(os.environ.get("DUO_HOME", Path.home() / ".atlas-duo")).expanduser().resolve()
 TOOLS = ROOT / "tools"
@@ -228,6 +230,17 @@ def env_for(test=False):
     e.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1", DISABLE_AUTOUPDATER="1")
     return e
 
+def python_interpreter(configured=None):
+    if configured or not FROZEN:
+        return [configured or sys.executable]
+    for name in ("python3","python"):
+        path=shutil.which(name)
+        if path:
+            return [path]
+    if WIN and shutil.which("py"):
+        return ["py","-3"]
+    raise Stop("找不到 Python，请在 .duo/config.json 中设置 python 解释器路径。")
+
 def command(name):
     # On Windows avoid passing model prompts, JSON and paths through cmd.exe.
     found = shutil.which(name, path=os.environ.get("PATH",""))
@@ -423,9 +436,14 @@ def ready(install=False, login=False, check=True):
         log(k,"订阅登录已确认")
     if check:
         with tempfile.TemporaryDirectory(dir=ROOT) as d:
-            cmd=sandbox(c)+[sys.executable,"-I","-B","-c","print('duo-ok')"]
+            if FROZEN:
+                cmd=sandbox(c)+[sys.executable,"api","version"]
+                expected=__version__
+            else:
+                cmd=sandbox(c)+[sys.executable,"-I","-B","-c","print('duo-ok')"]
+                expected="duo-ok"
             _,out,_=call(cmd,d,60,logfile=ROOT/"sandbox.log",test=True)
-            require("duo-ok" in out,"沙盒自检失败。")
+            require(expected in out,"沙盒自检失败。")
         log("独立验收沙盒可用"+("（Windows 沙盒 "+" ".join(codex_overrides()[1::2])+"）" if WIN else ""))
     return c,a
 
@@ -646,6 +664,28 @@ def detect(project):
         return ["npm","test"]
     return None
 
+TASK_TEMPLATE = """# 本阶段交付目标
+
+只完成一项可验收的工作。把这里替换成希望交付的功能。
+
+## 背景与输入
+
+- 使用者、使用场景、现有文件及接口
+- 允许使用的样例数据和依赖
+
+## 交付要求
+
+- 需要新增或修改哪些文件
+- 正常输入应得到的结果
+- 边界输入与错误处理
+- 延后到下一阶段的工作
+
+## 验收标准
+
+- 列出可复核的预期结果。测试命令写在 .duo/config.json 的 check 中，或在命令行用 --check 提供，不写在这里。
+- 不修改既有验收测试，不使用真实凭据，不部署、不推送。
+"""
+
 def init_project(project):
     project=Path(project).expanduser().resolve()
     require(project.is_dir(),"项目目录不存在 "+str(project))
@@ -657,7 +697,7 @@ def init_project(project):
     task=d/"TASK.md"
     if not task.exists():
         template=Path(__file__).with_name("TASK.md")
-        task.write_text(template.read_text(encoding="utf-8") if template.is_file() else "# 本阶段交付目标\n",encoding="utf-8")
+        task.write_text(template.read_text(encoding="utf-8") if template.is_file() else TASK_TEMPLATE,encoding="utf-8")
     save(d/"config.json",dict(task_file="TASK.md",only=[],exclude=[],check=check,review_only=False,python=None,
                               rounds=3,effort="high",codex_model=None,claude_model="sonnet"))
     log("已创建",d/"config.json","和",task)
@@ -713,13 +753,18 @@ def prepare(args):
 def install_shim(bindir=None):
     """Write a `duo` launcher into ~/.local/bin; never replaces a file that is not ours."""
     bindir=Path(bindir or Path.home()/".local/bin")
-    me=Path(__file__).resolve()
+    if FROZEN:
+        exe=sys.executable.replace("%","%%") if WIN else re.sub(r'(["\\$`])',r'\\\1',sys.executable)
+        launcher=f'"{exe}"'
+    else:
+        me=Path(__file__).resolve()
+        launcher=f'"{sys.executable}" -B "{me}"' if WIN else f'{shlex.quote(sys.executable)} -B {shlex.quote(str(me))}'
     if WIN:
         p=bindir/"duo.cmd"
-        text=f'@echo off\r\nrem duo-launcher\r\n"{sys.executable}" -B "{me}" %*\r\n'
+        text=f'@echo off\r\nrem duo-launcher\r\n{launcher} %*\r\n'
     else:
         p=bindir/"duo"
-        text=f'#!/bin/sh\n# duo-launcher\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(me))} "$@"\n'
+        text=f'#!/bin/sh\n# duo-launcher\nexec {launcher} "$@"\n'
     if p.is_symlink() or p.exists():
         try:
             ours=not p.is_symlink() and "duo-launcher" in p.read_text(encoding="utf-8")
@@ -764,7 +809,7 @@ def run_stage(args):
         require(not LEAK.search(" ".join(test).encode()),"验收命令含疑似凭据，请移除。")
         python=getattr(args,"python",None)
         require(not python or Path(python).is_file(),"找不到 python 解释器 "+str(python))
-        entry=[python or sys.executable] if test[0]=="@python" else command(test[0])
+        entry=python_interpreter(python) if test[0]=="@python" else command(test[0])
         require(entry,"找不到验收命令。请使用绝对路径或 @python。")
         test=entry+test[1:]
     codex,claude=ready(check=bool(test))
@@ -963,7 +1008,7 @@ class ApiParser(argparse.ArgumentParser):
 
 def api_command(args):
     if args.command=="version":
-        return {"api":1}
+        return {"api":1,"version":__version__,"frozen":FROZEN}
     if args.command=="runs":
         return api_runs(args.project,args.limit)
     if args.command=="run-detail":
@@ -974,6 +1019,7 @@ def api_command(args):
 
 def build_parser(parser_class=argparse.ArgumentParser):
     parser=parser_class(prog="duo",description="Codex 实现 → 沙盒测试 → Claude 审查 → 修复复测")
+    parser.add_argument("--version",action="version",version=__version__)
     sub=parser.add_subparsers(dest="action",required=True)
     api=sub.add_parser("api",add_help=False,help="供图形界面调用的 JSON 接口")
     commands=api.add_subparsers(dest="command",required=True)
@@ -1012,7 +1058,7 @@ def build_parser(parser_class=argparse.ArgumentParser):
         a.add_argument("--python",help="@python 使用的解释器，例如项目虚拟环境")
         a.add_argument("--apply",action="store_true",help="测试、审查和复测通过后自动写回")
         a.add_argument("--review-only",action="store_true",default=None,help="仅进行审查，不能自动写回")
-        a.add_argument("--check",nargs=argparse.REMAINDER,help="验收命令，须放在最后。@python 表示本解释器")
+        a.add_argument("--check",nargs=argparse.REMAINDER,help="验收命令，须放在最后。@python 表示"+("系统或指定的 Python 解释器" if FROZEN else "本解释器"))
     return parser
 
 def check_python():
