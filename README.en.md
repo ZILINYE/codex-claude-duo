@@ -4,7 +4,7 @@
 
 One project folder, one stage task, one acceptance command. Codex writes the code or docs, Claude reviews it independently, and a Python script runs the loop and decides whether the result may be delivered. Duo does not need to be installed inside your project, and the project does not need to be a Git repository. It suits stage-by-stage delivery of source code, tests, technical docs and data scripts.
 
-[Setup guide](DEPLOY.en.md) · [Task template](TASK.en.md) · [Offline tests](test_duo.py) · [Security](SECURITY.md) · MIT License
+[Setup guide](DEPLOY.en.md) · [Task template](TASK.en.md) · [Offline tests](test_duo.py) · [Security](SECURITY.md) · [Desktop app](desktop/README.md) · MIT License
 
 Duo works on a copy of your project. After the tests pass, Claude reads the task and the diff and either asks for fixes or approves. Approved work is tested again and kept for you to inspect. Results are written back to your project only when you pass `--apply`.
 
