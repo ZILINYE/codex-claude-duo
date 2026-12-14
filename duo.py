@@ -520,8 +520,19 @@ def live(status):
     pid=status.get("pid")
     if not isinstance(pid,int) or pid<=0:
         return False
-    if WIN:
-        return True  # os.kill would terminate the process on Windows
+    if WIN:  # os.kill would terminate the process on Windows; ask the kernel instead
+        try:
+            import ctypes
+            k=ctypes.windll.kernel32
+            h=k.OpenProcess(0x1000,False,pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return k.GetLastError()==5  # access denied: the process exists
+            code=ctypes.c_ulong()
+            ok=k.GetExitCodeProcess(h,ctypes.byref(code))
+            k.CloseHandle(h)
+            return bool(ok) and code.value==259  # STILL_ACTIVE
+        except Exception:
+            return True
     try:
         os.kill(pid,0)
     except PermissionError:
@@ -543,38 +554,44 @@ def run_dirs():
     runs=ROOT/"runs"
     return sorted(p for p in runs.iterdir() if p.is_dir() and RUNID.fullmatch(p.name)) if runs.is_dir() else []
 
+def run_summary(run):
+    """Status of one run folder for `duo runs` and the GUI. Reads files only."""
+    def get(name,*keys):
+        try:
+            value=read(run/name)
+            for k in keys:
+                value=value[k]
+            return value
+        except (OSError,ValueError,KeyError,TypeError):
+            return None
+    receipt=get("receipt.json") if isinstance(get("receipt.json"),dict) else {}
+    status=get("status.json") if isinstance(get("status.json"),dict) else {}
+    if (run/"applied.json").exists():
+        state="已写回"
+    elif receipt.get("status"):
+        state="通过，待写回" if receipt["status"]=="passed" else "仅审查，待写回"
+    elif live(status):
+        state=f"运行中 · {PHASES.get(status.get('phase'),status.get('phase'))} {status.get('round',0)}/{status.get('rounds','?')}"
+    elif (run/"pending.json").exists():
+        state="审查中断，可续审"
+    elif status.get("state")=="running":
+        state="已中断"
+    else:
+        state="未通过或中断"
+    return dict(id=run.name,state=state,
+                project=receipt.get("project") or get("pending.json","args","project") or get("meta.json","project") or status.get("project") or "-",
+                round=receipt.get("round") or status.get("round") or 0,rounds=status.get("rounds"),
+                tokens=receipt.get("usage") or status.get("tokens") or {},files=receipt.get("files") or [],
+                reason=status.get("reason",""),applied=(run/"applied.json").exists(),approved=bool(receipt.get("status")),
+                resumable=(run/"pending.json").exists() and not live(status) and not receipt)
+
 def show_runs(limit=15):
-    def info(run):
-        def get(name,*keys):
-            try:
-                value=read(run/name)
-                for k in keys:
-                    value=value[k]
-                return value
-            except (OSError,ValueError,KeyError,TypeError):
-                return None
-        receipt=get("receipt.json","status")
-        if (run/"applied.json").exists():
-            state="已写回"
-        elif receipt:
-            state="通过，待写回" if receipt=="passed" else "仅审查，待写回"
-        elif live(get("status.json")):
-            st=get("status.json")
-            state=f"运行中 · {PHASES.get(st.get('phase'),st.get('phase'))} {st.get('round',0)}/{st.get('rounds','?')}"
-        elif (run/"pending.json").exists():
-            state="审查中断，可续审"
-        elif isinstance(get("status.json"),dict) and get("status.json","state")=="running":
-            state="已中断"
-        else:
-            state="未通过或中断"
-        project=get("receipt.json","project") or get("pending.json","args","project") or get("meta.json","project") or "-"
-        return state,project
     runs=run_dirs()[-limit:]
     if not runs:
         log("还没有运行记录。")
     for run in runs:
-        state,project=info(run)
-        log(run.name,f"{state:<10}",project)
+        info=run_summary(run)
+        log(run.name,f"{info['state']:<10}",info["project"])
 
 def check_project(project):
     require(project!=Path.home() and project.parent!=project and not ROOT.is_relative_to(project) and not project.is_relative_to(ROOT),"请选独立项目目录，勿使用主目录、磁盘根目录或工具状态目录。")
@@ -626,6 +643,17 @@ def load_config(project):
     except ValueError as ex:
         raise Stop("配置文件不是有效 JSON "+str(p)) from ex
     require(isinstance(cfg,dict),"配置文件应为 JSON 对象 "+str(p))
+    validate_config(project,cfg)
+    def local(s):  # relative executable paths in the config are relative to the project
+        return str(project/s) if ("/" in s or chr(92) in s) and not Path(s).is_absolute() else s
+    if cfg.get("check"):
+        cfg["check"]=[local(cfg["check"][0])]+cfg["check"][1:]
+    if cfg.get("python"):
+        cfg["python"]=local(cfg["python"])
+    return cfg
+
+def validate_config(project,cfg):
+    """Check key names and types without changing cfg (also used by the GUI before saving)."""
     def valid(k,v):
         kinds=CONFIG.get(k)
         if not kinds or (type(v) is bool and bool not in kinds) or not isinstance(v,kinds):
@@ -635,13 +663,9 @@ def load_config(project):
         return k!="effort" or v in ("low","medium","high")
     bad=[k for k,v in cfg.items() if not valid(k,v)]
     require(not bad,"配置项无效 "+", ".join(bad)+"。见 README。")
-    def local(s):  # relative executable paths in the config are relative to the project
-        return str(project/s) if ("/" in s or chr(92) in s) and not Path(s).is_absolute() else s
-    if cfg.get("check"):
-        cfg["check"]=[local(cfg["check"][0])]+cfg["check"][1:]
-    if cfg.get("python"):
-        cfg["python"]=local(cfg["python"])
-    return cfg
+    merged={**DEFAULTS,**cfg}
+    require(1<=merged["rounds"]<=8 and 0<merged["timeout"]<=7200 and 0<merged["test_timeout"]<=3600,"轮次或超时参数无效。")
+    require(not (merged["check"] and merged["review_only"]),"check 与 review_only 只能二选一。")
 
 def prepare(args):
     """Merge command-line options over .duo/config.json over defaults."""
@@ -657,6 +681,28 @@ def prepare(args):
         require(args.task_file.is_file(),"找不到任务文件 "+str(args.task_file))
     require(1<=args.rounds<=8 and 0<args.timeout<=7200 and 0<args.test_timeout<=3600,"轮次或超时参数无效。")
     return args
+
+def install_shortcut():
+    """Windows only: Start Menu shortcut that opens the GUI with pythonw (no console). Best effort."""
+    if not WIN or not os.environ.get("APPDATA"):
+        return None
+    pyw=Path(sys.executable).with_name("pythonw.exe")
+    ps=shutil.which("powershell.exe")
+    if not pyw.is_file() or not ps:
+        return None
+    lnk=Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Duo.lnk"
+    gui=Path(__file__).resolve().with_name("duo_gui.py")
+    q=lambda x:"'"+str(x).replace("'","''")+"'"
+    script=(f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({q(lnk)});$s.TargetPath={q(pyw)};"
+            f"$s.Arguments={q(chr(34)+str(gui)+chr(34))};$s.WorkingDirectory={q(gui.parent)};"
+            "$s.Description='Duo · Codex + Claude Code';$s.Save()")
+    try:
+        lnk.parent.mkdir(parents=True,exist_ok=True)
+        ok=sp.run([ps,"-NoProfile","-NonInteractive","-Command",script],capture_output=True,timeout=60).returncode==0
+    except (OSError,sp.SubprocessError):
+        ok=False
+    log("已创建开始菜单快捷方式",lnk) if ok else log("未能创建开始菜单快捷方式，可双击仓库中的 Duo.pyw 打开界面。")
+    return lnk if ok else None
 
 def install_shim(bindir=None):
     """Write a `duo` launcher into ~/.local/bin; never replaces a file that is not ours."""
@@ -853,6 +899,7 @@ def build_parser():
     sub.add_parser("login",help="强制启动指定 CLI 的交互登录").add_argument("cli",choices=list(PACKAGES))
     sub.add_parser("init",help="在项目中生成 .duo/config.json 与 .duo/TASK.md").add_argument("project",nargs="?",default=".",type=Path)
     sub.add_parser("runs",help="列出最近的运行记录")
+    sub.add_parser("gui",help="打开图形界面").add_argument("project",nargs="?",default=None,type=Path)
     sub.add_parser("resume",help="审查中断后续审，恢复时不自动写回").add_argument("id",nargs="?",default="last",help="运行 ID，默认 last（最新一次）")
     sub.add_parser("apply",help="写回已通过审查的副本").add_argument("id",nargs="?",default="last",help="运行 ID，默认 last（最新一次）")
     for mode in ("run","demo"):
@@ -899,6 +946,7 @@ def main():
     if args.action in ("doctor","setup"):
         if args.action=="setup":
             install_shim()  # first, so `duo login` etc. work even if a later step stops
+            install_shortcut()
         ready(args.action=="setup",getattr(args,"login",False))
         log("环境就绪。状态目录",ROOT)
     elif args.action=="login":
@@ -909,6 +957,9 @@ def main():
         init_project(args.project)
     elif args.action=="runs":
         show_runs()
+    elif args.action=="gui":
+        import duo_gui
+        duo_gui.launch(args.project)
     elif args.action in ("apply","resume"):
         target=find_run(args.id)
         if args.action=="apply":

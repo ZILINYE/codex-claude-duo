@@ -59,7 +59,26 @@ duo demo "../duo-example" --rounds 1 --effort medium --apply
 
 When it passes, the folder contains answer.txt with 42 and a newline. To check the orchestration fully offline, run `python3 -B test_duo.py -q`, which uses simulated model responses.
 
-## 3  Use it on your own projects
+## 3  Desktop window
+
+If you'd rather not remember commands, do everything in a desktop window:
+
+```sh
+duo gui
+```
+
+On Windows, setup adds a "Duo" shortcut to the Start Menu, or you can double-click Duo.pyw in the repository; neither leaves a console window open. The window needs tkinter: the python.org Windows installer includes it; on Linux install python3-tk.
+
+The window has four tabs, used in order:
+
+1. **Task**: pick the project folder, click "初始化项目" (Initialize) if it has no config yet, then edit TASK.md.
+2. **Settings**: edit .duo/config.json as a form: acceptance mode (test command or review only), automatic test-command detection, Python interpreter, allowed and ignored paths, rounds, effort, both models and timeouts. Settings are validated before saving and errors are shown right away.
+3. **Run**: click "开始运行" (Start). You see a phase progress bar, three status cards for Codex, acceptance and Claude (current action and tokens), the event list and the full output. You can stop at any time.
+4. **History & write-back**: see each run's status, Claude's review and a coloured diff. For an approved run, click "写回项目" (Write back); a confirmation dialog lists the files first. You can also resume a review or open the run folder.
+
+The window only starts the same duo commands you would type and reads the status files in the run folder. Whether work may be written back is still decided by duo.py. The interface text is in Chinese.
+
+## 4  Use it on your own projects
 
 Generate a config once per project:
 
@@ -101,7 +120,7 @@ duo run "../node-app" --task "Fix the week number when a date crosses the new ye
 duo run "../doc-example" --task "Write README.md describing the CSV-to-JSON field mapping, empty-value rules and examples" --only README.md --review-only
 ```
 
-## 4  How one stage runs unattended
+## 5  How one stage runs unattended
 
 1. Your project is copied into the run's base and work folders, including uncommitted text changes. Codex works only in work, with workspace writes, web search disabled and network limited to the workspace. No sandbox-bypass options are used.
 2. Actual changes are checked against --only; without it, the whole copied project may change. The check always compares with the starting files. --only limits what can be delivered, not what can be read. --exclude matches file or folder names at every level and can be repeated.
@@ -111,7 +130,7 @@ duo run "../doc-example" --task "Write README.md describing the CSV-to-JSON fiel
 6. Up to 3 rounds by default. Codex uses its CLI default model and Claude uses sonnet, both at high effort; use --effort medium for quick changes. Choose models available on your accounts with --codex-model and --claude-model. --timeout defaults to 1200 seconds per model call and --test-timeout to 180 seconds per acceptance run. A round limit is not a spending limit.
 7. Keep the terminal running. On a remote Linux machine, run `tmux new -s duo` first, start the task, press Ctrl+B then D to detach, and `tmux attach -t duo` to return. Duo installs no scheduled jobs or background services.
 
-## 5  Results, resuming and recovery
+## 6  Results, resuming and recovery
 
 Each run prints its ID and path, by default .atlas-duo/runs/RUN_ID in your home folder. work holds the result and base the original copy, plus per-round logs, diffs and review JSON. A passing run writes receipt.json, including token usage on both sides.
 
@@ -136,7 +155,7 @@ duo apply
 
 If Codex's sign-in expires, run `duo login codex`. For other interruptions, inspect the work copy and logs, then run again. If the sandbox fails, check versions, system setup and permissions. If the native Windows sandbox cannot be enabled, install and sign in to both CLIs inside WSL2. Duo never falls back to running without isolation.
 
-## 6  Scope and privacy
+## 7  Scope and privacy
 
 - Use only on trusted projects. Each CLI sends the task and related material to its model service. Do not hand projects with customer data, production data or secrets to the tool; prepare a sanitized copy first. Common secret file names and some formats are blocked, but not every secret can be caught.
 - .gitignore rules are not read. Built-in exclusions cover .git, .claude, .codex, .env files, common credentials, caches, dependency and build folders, links and more; see duo.py for the full list. Add your own with --exclude. Copies and logs stay in your home folder; clean them up as needed.

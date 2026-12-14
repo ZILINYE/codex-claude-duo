@@ -307,4 +307,61 @@ class TestDuo(unittest.TestCase):
             out=io.StringIO()
             with contextlib.redirect_stdout(out):duo.show_runs()
             self.assertIn(word,out.getvalue())
+    def test_validate_config(self):
+        cfg={"check":[".venv/bin/python","-m","pytest"],"python":".venv/bin/python","rounds":2}
+        duo.validate_config(self.proj,cfg)
+        self.assertEqual(cfg["python"],".venv/bin/python")
+        with self.assertRaises(duo.Stop):duo.validate_config(self.proj,{"rounds":9})
+        with self.assertRaises(duo.Stop):duo.validate_config(self.proj,{"timeout":0})
+    def test_run_summary(self):
+        self.runone()
+        info=duo.run_summary(self.folder())
+        self.assertEqual((info["state"],info["project"],info["round"],info["files"]),("通过，待写回",str(self.proj),1,["new.txt","note.md"]))
+        self.assertIn("codex",info["tokens"])
+    def test_gui_args(self):
+        import duo_gui
+        for args in (["@python","-B","-m","unittest","discover","-s","tests"],[r"C:\Program Files\py.exe","-c","print('a b')"],[]):
+            self.assertEqual(duo_gui.split_args(duo_gui.join_args(args)),args)
+        self.assertEqual(duo_gui.split_args('node --test "tests/a b.js"'),["node","--test","tests/a b.js"])
+    def test_gui_form(self):
+        import duo_gui
+        form=duo_gui.config_to_form({"only":["src","tests"],"check":["@python","-m","pytest"],"rounds":2})
+        self.assertEqual((form["only"],form["mode"],form["check"],form["rounds"],form["effort"]),("src\ntests","test","@python -m pytest",2,"high"))
+        form.update(mode="review",python="  ",codex_model="",exclude="data\n\n cache ")
+        cfg=duo_gui.form_to_config(form)
+        self.assertEqual((cfg["check"],cfg["review_only"],cfg["python"],cfg["codex_model"],cfg["exclude"]),(None,True,None,None,["data","cache"]))
+        duo.validate_config(self.proj,cfg)
+        self.assertNotIn("apply",cfg)
+    def test_gui_run_files(self):
+        import duo_gui
+        self.runone()
+        f=self.folder()
+        lines=duo_gui.latest_diff(f)
+        self.assertIn(("+updated1","add"),[(t.rstrip("\n"),tag) for t,tag in lines])
+        self.assertTrue(any(tag=="head" for _,tag in lines))
+        tail=duo_gui.Tail(f/"events.jsonl")
+        first=tail.read()
+        self.assertTrue(first and all("kind" in e for e in first))
+        self.assertEqual(tail.read(),[])
+        with open(f/"events.jsonl","a",encoding="utf-8") as fh:
+            fh.write(json.dumps({"agent":"duo","kind":"x","summary":"y"})+"\n")
+        self.assertEqual([e["kind"] for e in tail.read()],["x"])
+        argv=duo_gui.run_argv(self.proj,apply=True)
+        self.assertEqual(argv[-3:],["run",str(self.proj),"--apply"])
+        self.assertEqual(duo.build_parser().parse_args(["gui"]).action,"gui")
+    def test_shortcut(self):
+        exe=self.r/"py/python.exe"
+        exe.parent.mkdir()
+        exe.write_text("")
+        (exe.parent/"pythonw.exe").write_text("")
+        seen=[]
+        with patch.object(duo,"WIN",True),patch.dict(os.environ,{"APPDATA":str(self.r/"ad")}),patch.object(duo.sys,"executable",str(exe)),\
+             patch.object(duo.shutil,"which",return_value="powershell.exe"),patch.object(duo.sp,"run",side_effect=lambda cmd,**k:seen.append(cmd) or argparse.Namespace(returncode=0)):
+            lnk=duo.install_shortcut()
+        self.assertEqual(lnk.name,"Duo.lnk")
+        script=seen[0][-1]
+        for part in (str(lnk),str(exe.parent/"pythonw.exe"),"duo_gui.py"):
+            self.assertIn(part,script)
+        with patch.object(duo,"WIN",False):
+            self.assertIsNone(duo.install_shortcut())
 if __name__=="__main__":unittest.main()

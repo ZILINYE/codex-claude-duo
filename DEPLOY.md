@@ -59,7 +59,7 @@ duo doctor
 
 ## 3. 验证工具
 
-**离线验证**　先运行 29 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
+**离线验证**　先运行 35 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
 
 ```sh
 python3 -B test_duo.py -q
@@ -74,6 +74,8 @@ duo demo "../duo-example" --rounds 1 --effort medium --apply
 打开相邻目录的 `duo-example/answer.txt`，应只有一行 `42`。再次运行 demo 时请选择另一个空目录。
 
 ## 4. 接入实际项目
+
+更习惯图形界面时，运行 `duo gui`（Windows 也可从开始菜单打开「Duo」），下面的初始化、编辑任务和配置、运行、查看差异和写回都能在窗口里完成，详见 [README](README.md#3图形界面)。
 
 先用已脱敏的项目练习。为项目生成配置：
 

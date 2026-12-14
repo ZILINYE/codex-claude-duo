@@ -59,7 +59,7 @@ Continue once you see both CLI versions, their sign-in status and the line confi
 
 ## 3. Verify the tool
 
-**Offline check**  Run the 29 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
+**Offline check**  Run the 35 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
 
 ```sh
 python3 -B test_duo.py -q
@@ -74,6 +74,8 @@ duo demo "../duo-example" --rounds 1 --effort medium --apply
 Open `duo-example/answer.txt` in the neighbouring folder; it should contain the single line `42`. Use a different empty folder for each demo run.
 
 ## 4. Connect a real project
+
+If you prefer a window, run `duo gui` (on Windows you can also open "Duo" from the Start Menu). Initializing, editing the task and settings, running, reviewing the diff and writing back can all be done there; see the [README](README.en.md#3--desktop-window).
 
 Practise on a sanitized project first. Generate a config for it:
 
