@@ -46,7 +46,13 @@ const lines = (text) => String(text || "").split(/\r?\n/).map((s) => s.trim()).f
 
 // ---------- project
 async function pickProject() {
-  const dir = await dialog.open({ directory: true, title: "选择项目文件夹", defaultPath: state.project || undefined });
+  let dir = null;
+  try {
+    dir = await dialog.open({ directory: true, title: "选择项目文件夹", defaultPath: state.project || undefined });
+  } catch (e) {
+    notice("无法打开文件夹选择窗口：" + e);
+    return;
+  }
   if (dir) await openProject(Array.isArray(dir) ? dir[0] : dir);
 }
 
@@ -65,7 +71,9 @@ async function openProject(path) {
   }
   $("#project-name").textContent = state.project.split(/[\\/]/).filter(Boolean).pop() || state.project;
   $("#project-path").textContent = state.project;
-  $("#open-project").disabled = false;
+  $("#open-project").hidden = false;
+  $("#pick-btn").textContent = "更换项目…";
+  $("#pick-btn").className = "ghost";
   $("#init-box").hidden = state.initialized;
   $("#task").value = state.task;
   $("#task-state").textContent = "";
@@ -118,7 +126,10 @@ function syncMode() {
 }
 
 async function save({ quiet = false } = {}) {
-  if (!state.project) { notice("先选择项目文件夹。"); return false; }
+  if (!state.project) {
+    await pickProject();
+    if (!state.project) { notice("先选择项目文件夹。"); return false; }
+  }
   const config = readForm();
   const task = $("#task").value;
   if (!task.trim()) { notice("任务还是空的。先在「任务」里写清楚要交付什么。"); show("task"); return false; }
@@ -435,6 +446,7 @@ async function checkEnv() {
 // ---------- wiring
 $$("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("#pick").addEventListener("click", pickProject);
+$("#pick-btn").addEventListener("click", pickProject);
 $("#open-project").addEventListener("click", () => invoke("open_dir", { path: state.project }).catch((e) => notice(String(e))));
 $("#init").addEventListener("click", initProject);
 $("#save-task").addEventListener("click", () => save());
