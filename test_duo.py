@@ -307,4 +307,33 @@ class TestDuo(unittest.TestCase):
             out=io.StringIO()
             with contextlib.redirect_stdout(out):duo.show_runs()
             self.assertIn(word,out.getvalue())
+    def test_codex_overrides(self):
+        home=self.r/"codexhome"
+        home.mkdir()
+        cfg=home/"config.toml"
+        def get(text,env=None):
+            cfg.write_text(text,encoding="utf-8")
+            with patch.object(duo,"WIN",True),patch.dict(os.environ,{"CODEX_HOME":str(home),**(env or {})}):
+                os.environ.pop("DUO_CODEX_WINDOWS_SANDBOX",None) if not env else None
+                return duo.codex_overrides()
+        self.assertEqual(get('model = "x"\n[windows]\nsandbox = "elevated" # note\n'),["-c",'windows.sandbox="elevated"'])
+        self.assertEqual(get('windows.sandbox = "unelevated"\n'),["-c",'windows.sandbox="unelevated"'])
+        self.assertEqual(get('[features]\nprefer_mxc = true\n'),["-c","features.prefer_mxc=true"])
+        self.assertEqual(get(''),["-c",'windows.sandbox="unelevated"'])
+        self.assertEqual(get('[windows]\nsandbox = "elevated"\n',{"DUO_CODEX_WINDOWS_SANDBOX":"mxc"}),["-c",'windows.sandbox="mxc"'])
+        self.assertEqual(get('[windows]\nsandbox = "bad value; rm"\n'),["-c",'windows.sandbox="unelevated"'])
+        with patch.object(duo,"WIN",False):
+            self.assertEqual(duo.codex_overrides(),[])
+    def test_overrides_used(self):
+        seen=[]
+        def spy(cmd,*a,**k):
+            seen.append(cmd)
+            return self.invoke(cmd,*a,**k)
+        with patch.object(duo,"codex_overrides",return_value=["-c","MARK=1"]),patch.object(duo,"call",side_effect=spy):
+            self.runone()
+        codex_cmds=[c for c in seen if c[0]=="codex"]
+        self.assertTrue(codex_cmds)
+        for c in codex_cmds:
+            self.assertIn("MARK=1",c)
+            self.assertLess(c.index("MARK=1"),c.index("--") if "--" in c else len(c))
 if __name__=="__main__":unittest.main()

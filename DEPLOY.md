@@ -59,7 +59,7 @@ duo doctor
 
 ## 3. 验证工具
 
-**离线验证**　先运行 29 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
+**离线验证**　先运行 31 项模拟测试，不使用模型额度。预期结尾为 `OK`。Windows 中将 `python3` 替换为 `py -3`。
 
 ```sh
 python3 -B test_duo.py -q
@@ -138,6 +138,7 @@ duo run "../my-project" --task-file "./TASK.md" --only src --only tests/unit --r
 | 本地显示已登录，Claude 审查仍提示过期 | 执行 `duo login claude`。有 pending.json 时运行 `duo resume`，续审后需手动写回 |
 | Codex 需要重新登录 | 执行 `duo login codex` |
 | 沙盒自检失败 | 查看用户目录下的 `.atlas-duo/sandbox.log`，检查 CLI 版本及系统权限。Windows 可参考 [原生沙盒说明](https://developers.openai.com/codex/windows/) 或在 WSL2 内独立安装和登录 |
+| Windows 上 Codex 说沙盒是只读、命令被拦截 | Duo 会读取 `~/.codex/config.toml` 里的 `[windows] sandbox`（或 `[features] prefer_mxc`）并传给 Codex，未设置时用 `unelevated`。可用环境变量 `DUO_CODEX_WINDOWS_SANDBOX`（如 `elevated`）指定，`duo doctor` 会显示实际使用的方式 |
 | 配置项无效 | 按提示的字段名修正 `.duo/config.json`，字段类型见第 4 步 |
 | 项目超出限制 | 选择单个模块作为目标，使用 `--exclude` 或配置中的 `exclude` 排除数据、缓存或依赖，注意不会读取 .gitignore 规则 |
 

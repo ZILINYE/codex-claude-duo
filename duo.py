@@ -321,8 +321,42 @@ def call(cmd, cwd, timeout, prompt=None, logfile=None, test=False, allow_error=F
         raise Stop(f"{Path(cmd[0]).name} 退出码 {proc.returncode}。"+("查看 "+str(logfile) if logfile else "请核对登录、CLI 版本和沙盒配置。"))
     return proc.returncode,stdout,both
 
+def toml_value(text, table, key):
+    """Tiny reader for one `table.key = value` in a TOML file (Python 3.10 has no tomllib)."""
+    section=""
+    for line in text.splitlines():
+        line=line.split("#",1)[0].strip()
+        m=re.fullmatch(r"\[\s*([\w.-]+)\s*\]",line)
+        if m:
+            section=m.group(1)
+            continue
+        m=re.fullmatch(r"([\w.-]+)\s*=\s*(.+)",line)
+        if m and (section+"."+m.group(1)).strip(".")==f"{table}.{key}":
+            return m.group(2).strip().strip("'\"")
+    return None
+
+def codex_overrides():
+    """Windows: `exec --ignore-user-config` drops the user's [windows] sandbox choice and Codex then
+    falls back to a read-only sandbox. Pass that one setting explicitly, for exec and for checks alike."""
+    if not WIN:
+        return []
+    try:
+        home=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+        text=(home/"config.toml").read_text(encoding="utf-8-sig")
+    except (OSError,UnicodeDecodeError):
+        text=""
+    out=[]
+    if (toml_value(text,"features","prefer_mxc") or "").lower()=="true":
+        out+=["-c","features.prefer_mxc=true"]
+    mode=os.environ.get("DUO_CODEX_WINDOWS_SANDBOX") or toml_value(text,"windows","sandbox")
+    if mode and re.fullmatch(r"[a-z_-]{1,32}",mode):
+        out+=["-c",f'windows.sandbox="{mode}"']
+    elif not out:
+        out+=["-c",'windows.sandbox="unelevated"']
+    return out
+
 def sandbox(codex):
-    return codex+["sandbox","-c",'permissions.duocheck.extends=":workspace"',
+    return codex+["sandbox"]+codex_overrides()+["-c",'permissions.duocheck.extends=":workspace"',
                   "-c","permissions.duocheck.network.enabled=false","--permission-profile","duocheck","--"]
 
 def install_cli(missing):
@@ -392,7 +426,7 @@ def ready(install=False, login=False, check=True):
             cmd=sandbox(c)+[sys.executable,"-I","-B","-c","print('duo-ok')"]
             _,out,_=call(cmd,d,60,logfile=ROOT/"sandbox.log",test=True)
             require("duo-ok" in out,"沙盒自检失败。")
-        log("独立验收沙盒可用")
+        log("独立验收沙盒可用"+("（Windows 沙盒 "+" ".join(codex_overrides()[1::2])+"）" if WIN else ""))
     return c,a
 
 def omitted(n):
@@ -743,7 +777,7 @@ def stage(args,run,runid,project,task,test,only,extra,before,codex,claude,mon,re
         return files(work,True,extra)
     require(snapshot()==(previous["after"] if resume else before),"副本发生变化，已停止。")
     (run/"task.md").write_text(task,encoding="utf-8")
-    cod=codex+["exec","--json","--ephemeral","--skip-git-repo-check","--ignore-user-config",
+    cod=codex+["exec"]+codex_overrides()+["--json","--ephemeral","--skip-git-repo-check","--ignore-user-config",
                "--sandbox","workspace-write","-c",'approval_policy="never"',
                "-c",f'model_reasoning_effort="{args.effort}"',"-c","sandbox_workspace_write.network_access=false",
                "-c",'web_search="disabled"']
