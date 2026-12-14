@@ -15,3 +15,6 @@ duo-example/
 Thumbs.db
 build/
 dist/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
