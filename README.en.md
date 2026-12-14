@@ -136,6 +136,16 @@ duo apply
 
 If Codex's sign-in expires, run `duo login codex`. For other interruptions, inspect the work copy and logs, then run again. If the sandbox fails, check versions, system setup and permissions. If the native Windows sandbox cannot be enabled, install and sign in to both CLIs inside WSL2. Duo never falls back to running without isolation.
 
+### JSON API for graphical clients
+
+`duo api` writes one line of UTF-8 JSON to stdout. Success exits with code 0. Errors return `{"error":"reason"}` and exit with code 2.
+
+- `duo api version` returns `{"api":1}`.
+- `duo api config-get <project>` returns `project`, `initialized`, `config` and `task`. It fills in defaults and preserves relative paths. An uninitialized project returns the defaults and an empty task. The task is also empty if the file is missing or outside `.duo`.
+- `duo api config-set <project>` reads a JSON object such as `{"config":{"task_file":"TASK.md","rounds":3},"task":"Update the docs"}` from stdin. You can pass back the `config` from `config-get` unchanged. Duo creates `.duo` if needed, saves the configuration and returns `{"ok":true}`. It writes nonempty tasks only inside `.duo`, converting CRLF to LF. An empty task leaves the file unchanged.
+- `duo api runs [--project <project>] [--limit N]` returns an array ordered newest first. The limit applies after filtering. Each entry contains `id`, `state`, `project`, `round`, `rounds`, `tokens` and `files`.
+- `duo api run-detail <RUN_ID|last>` adds the latest round's `review` and `diff` to those fields. Missing values default to `null` and `[]` respectively. Use `last` for the newest run.
+
 ## 6  Scope and privacy
 
 - Use only on trusted projects. Each CLI sends the task and related material to its model service. Do not hand projects with customer data, production data or secrets to the tool; prepare a sanitized copy first. Common secret file names and some formats are blocked, but not every secret can be caught.
