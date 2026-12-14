@@ -113,7 +113,11 @@ duo run "../doc-example" --task "Write README.md describing the CSV-to-JSON fiel
 
 ## 5  Results, resuming and recovery
 
-Each run prints its ID and path, by default .atlas-duo/runs/RUN_ID in your home folder. work holds the result and base the original copy, plus per-round logs, diffs and review JSON. A passing run writes receipt.json. With --apply, text that passed testing and review is written back automatically; otherwise inspect it and write it back yourself. `duo runs` lists recent runs and their status. Without an ID, apply and resume act on the newest run; if that run does not qualify they refuse, and never fall back to an older run.
+Each run prints its ID and path, by default .atlas-duo/runs/RUN_ID in your home folder. work holds the result and base the original copy, plus per-round logs, diffs and review JSON. A passing run writes receipt.json, including token usage on both sides.
+
+While running, the terminal shows live what Codex runs and edits, token usage on both sides and how long each step takes, and prints a summary box at the end. Colour is off outside a terminal or when NO_COLOR is set. The same information goes into the run folder: events.jsonl holds one event per line (summaries only; likely secrets are hidden), and status.json holds the current phase, round, action and token totals. `duo runs` uses them to show `运行中 · 审查 2/3` (running · review 2/3) or `已中断` (interrupted). These files are for viewing only and play no part in deciding whether to write back.
+
+ With --apply, text that passed testing and review is written back automatically; otherwise inspect it and write it back yourself. `duo runs` lists recent runs and their status. Without an ID, apply and resume act on the newest run; if that run does not qualify they refuse, and never fall back to an older run.
 
 ```sh
 duo runs

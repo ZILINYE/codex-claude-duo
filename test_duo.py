@@ -1,8 +1,9 @@
 """Offline tests. Synthetic CLI responses; no model usage."""
 from pathlib import Path
-import argparse, contextlib, io, json, os, tempfile, unittest
+import argparse, contextlib, io, json, os, sys, tempfile, time, unittest
 from unittest.mock import patch
 import duo
+REAL_CALL=duo.call
 
 class TestDuo(unittest.TestCase):
     def setUp(self):
@@ -35,6 +36,8 @@ class TestDuo(unittest.TestCase):
             (cwd/"temp").write_text("build")
             return self.results.pop(0),"","test output"
         self.rounds+=1
+        if kw.get("on_line"):
+            kw["on_line"](json.dumps({"type":"item.completed","item":{"type":"file_change","changes":[{"path":str(cwd/"note.md"),"kind":"update"}]}}))
         (cwd/"note.md").write_text("updated"+str(self.rounds))
         (cwd/"new.txt").write_text("new")
         return 0,"",""
@@ -214,4 +217,94 @@ class TestDuo(unittest.TestCase):
         self.assertEqual(duo.find_run("last"),later)
         with self.assertRaises(duo.Stop):duo.apply(later)
         with self.assertRaises(duo.Stop):duo.find_run("../x")
+    def test_call_streams(self):
+        seen=[]
+        code="import sys,time\nprint(sys.stdin.read().strip(),flush=True)\ntime.sleep(0.4)\nprint('b',flush=True)"
+        t0=time.time()
+        rc,out,_=REAL_CALL([sys.executable,"-c",code],self.r,20,prompt="a",on_line=lambda l:seen.append((l,time.time()-t0)))
+        self.assertEqual((rc,out.split()),(0,["a","b"]))
+        self.assertEqual([l for l,_ in seen],["a","b"])
+        self.assertGreater(seen[1][1]-seen[0][1],0.3)
+    def test_call_limits(self):
+        t0=time.time()
+        with self.assertRaises(duo.Stop):REAL_CALL([sys.executable,"-c","import time;time.sleep(30)"],self.r,0.5)
+        self.assertLess(time.time()-t0,10)
+        with patch.object(duo,"OUTPUT_CAP",1000),self.assertRaises(duo.Stop):
+            REAL_CALL([sys.executable,"-c","print('x'*5000)"],self.r,20)
+        self.assertEqual(REAL_CALL([sys.executable,"-c","print('a')"],self.r,20,on_line=lambda l:1/0)[0],0)
+    def monitor(self):
+        run=self.r/"run"
+        run.mkdir()
+        m=duo.Monitor(run,"id1",self.proj,3)
+        m.round=1
+        return run,m
+    def events(self,run):
+        return [json.loads(l) for l in (run/"events.jsonl").read_text(encoding="utf-8").splitlines()]
+    def test_monitor_codex(self):
+        run,m=self.monitor()
+        cmd="bash -lc 'pytest -q'"
+        for e in [{"type":"thread.started","thread_id":"x"},{"type":"turn.started"},
+                  {"type":"item.started","item":{"id":"1","type":"command_execution","command":cmd,"status":"in_progress"}},
+                  {"type":"item.completed","item":{"id":"1","type":"command_execution","command":cmd,"exit_code":0,"status":"completed"}},
+                  {"type":"item.completed","item":{"id":"2","type":"file_change","changes":[{"path":str(run/"work/src/a.py"),"kind":"update"},{"path":"b.py","kind":"add"}]}},
+                  {"type":"item.completed","item":{"id":"3","type":"agent_message","text":"done sk-"+"a"*30}},
+                  {"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}]:
+            m.codex(json.dumps(e),cwd=run/"work")
+        m.codex("not json")
+        ev=self.events(run)
+        self.assertEqual([e["kind"] for e in ev],["start","command","edit","message","usage"])
+        self.assertTrue(all(e["agent"]=="codex" and e["round"]==1 for e in ev))
+        self.assertIn("pytest",ev[1]["summary"])
+        self.assertIn("src/a.py",ev[2]["summary"])
+        self.assertNotIn(str(run),ev[2]["summary"])
+        self.assertNotIn("sk-a",(run/"events.jsonl").read_text(encoding="utf-8"))
+        st=duo.read(run/"status.json")
+        self.assertEqual(st["tokens"]["codex"],{"input":100,"cached":40,"output":7})
+        self.assertEqual((st["id"],st["round"],st["rounds"]),("id1",1,3))
+    def test_claude_stream(self):
+        lines=[{"type":"system","subtype":"init","model":"sonnet"},
+               {"type":"assistant","message":{"content":[{"type":"text","text":"thinking"}]}},
+               {"type":"result","subtype":"success","is_error":False,"structured_output":{"status":"approved","findings":[],"notes":["ok"]},
+                "usage":{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":5},"total_cost_usd":0.012}]
+        raw="\n".join(json.dumps(x) for x in lines)
+        self.assertEqual(duo.verdict(raw)["status"],"approved")
+        run,m=self.monitor()
+        for l in raw.splitlines():m.claude(l)
+        self.assertEqual(duo.read(run/"status.json")["tokens"]["claude"],{"input":50,"output":9,"cache_read":5,"cost_usd":0.012})
+        self.assertEqual([e["kind"] for e in self.events(run)],["start","usage"])
+    def test_status_flow(self):
+        self.runone()
+        f=self.folder()
+        st=duo.read(f/"status.json")
+        self.assertEqual((st["state"],st["phase"]),("passed","done"))
+        ev=self.events(f)
+        phases=[e["summary"] for e in ev if e["kind"]=="phase"]
+        for word in ("实现","验收","审查","复测"):
+            self.assertTrue(any(word in p for p in phases),word)
+        self.assertIn("edit",[e["kind"] for e in ev])
+        self.assertIn("usage",duo.read(f/"receipt.json"))
+    def test_status_failed(self):
+        self.answers=["maybe"]
+        with self.assertRaises(duo.Stop):self.runone()
+        st=duo.read(self.folder()/"status.json")
+        self.assertEqual(st["state"],"failed")
+        self.assertTrue(st["reason"])
+    def test_paint(self):
+        with patch.dict(os.environ,{},clear=False):
+            os.environ.pop("NO_COLOR",None)
+            self.assertIn("\x1b[",duo.paint("x","green",tty=True))
+            self.assertEqual(duo.paint("x","green",tty=False),"x")
+            os.environ["NO_COLOR"]="1"
+            self.assertEqual(duo.paint("x","green",tty=True),"x")
+        lines=duo.box(["运行 ID  abc","result ok"]).splitlines()
+        self.assertEqual(len({duo.width(l) for l in lines}),1)
+    def test_runs_live(self):
+        run=self.r/"state/runs/20261214-120000-aaaaaaaa"
+        run.mkdir(parents=True)
+        duo.save(run/"meta.json",{"project":str(self.proj)})
+        for pid,word in ((os.getpid(),"运行中"),(2**22+12345,"已中断")):
+            duo.save(run/"status.json",{"state":"running","phase":"review","round":2,"rounds":3,"pid":pid})
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):duo.show_runs()
+            self.assertIn(word,out.getvalue())
 if __name__=="__main__":unittest.main()
