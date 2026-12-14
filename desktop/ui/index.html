@@ -29,10 +29,11 @@
   <main>
     <header class="project">
       <button id="pick" class="project-pick" title="选择项目文件夹">
-        <strong id="project-name">选择项目文件夹</strong>
-        <span id="project-path">Duo 只在副本里修改，你确认后才写回</span>
+        <strong id="project-name">还没有选择项目</strong>
+        <span id="project-path">点右侧「选择文件夹…」，选中要让 Duo 修改的项目</span>
       </button>
-      <button id="open-project" class="ghost" disabled>在文件管理器中打开</button>
+      <button id="pick-btn" class="primary">选择文件夹…</button>
+      <button id="open-project" class="ghost" hidden>在文件管理器中打开</button>
     </header>
 
     <div id="notice" class="notice" hidden></div>
