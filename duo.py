@@ -23,7 +23,7 @@ import time
 import unicodedata
 
 FROZEN = bool(getattr(sys, "frozen", False))
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 WIN = os.name == "nt"
 ROOT = Path(os.environ.get("DUO_HOME", Path.home() / ".atlas-duo")).expanduser().resolve()
 TOOLS = ROOT / "tools"
