@@ -219,7 +219,7 @@ class TestDuo(unittest.TestCase):
             self.assertTrue(result["error"])
         return result
     def test_api_version(self):
-        self.assertEqual(self.api("version"),{"api":1,"version":"1.3.0","frozen":False})
+        self.assertEqual(self.api("version"),{"api":1,"version":duo.__version__,"frozen":False})
         self.api("runs","--limit","bad",code=2)
         self.api("config-get",code=2)
         with patch.object(sys,"version_info",(3,9)):
@@ -545,8 +545,8 @@ class TestDuo(unittest.TestCase):
              contextlib.redirect_stdout(out),self.assertRaises(SystemExit) as ex:
             duo.main()
         self.assertEqual(ex.exception.code,0)
-        self.assertEqual(out.getvalue().strip(),"1.3.0")
-        self.assertEqual(self.api("version"),{"api":1,"version":"1.3.0","frozen":True})
+        self.assertEqual(out.getvalue().strip(),duo.__version__)
+        self.assertEqual(self.api("version"),{"api":1,"version":duo.__version__,"frozen":True})
         self.assertFalse(duo.ROOT.exists())
 
     def test_api_status(self):
