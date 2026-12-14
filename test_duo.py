@@ -219,7 +219,7 @@ class TestDuo(unittest.TestCase):
             self.assertTrue(result["error"])
         return result
     def test_api_version(self):
-        self.assertEqual(self.api("version"),{"api":1,"version":"1.3.0","frozen":False})
+        self.assertEqual(self.api("version"),{"api":1,"version":duo.__version__,"frozen":False})
         self.api("runs","--limit","bad",code=2)
         self.api("config-get",code=2)
         with patch.object(sys,"version_info",(3,9)):
@@ -545,8 +545,8 @@ class TestDuo(unittest.TestCase):
              contextlib.redirect_stdout(out),self.assertRaises(SystemExit) as ex:
             duo.main()
         self.assertEqual(ex.exception.code,0)
-        self.assertEqual(out.getvalue().strip(),"1.3.0")
-        self.assertEqual(self.api("version"),{"api":1,"version":"1.3.0","frozen":True})
+        self.assertEqual(out.getvalue().strip(),duo.__version__)
+        self.assertEqual(self.api("version"),{"api":1,"version":duo.__version__,"frozen":True})
         self.assertFalse(duo.ROOT.exists())
 
     def test_api_status(self):
@@ -673,4 +673,23 @@ class TestDuo(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIn("沙盒自检失败",result["error"])
 
+    def test_double_click_pauses(self):
+        out=io.StringIO()
+        with patch.object(duo,"launched_by_double_click",return_value=True),patch.object(duo.sys,"argv",["duo-core"]),\
+             patch("builtins.input",return_value="") as pause,contextlib.redirect_stdout(out):
+            duo.main()
+        pause.assert_called_once()
+        self.assertIn("setup.exe",out.getvalue())
+        self.assertIn("usage:",out.getvalue())
+        with patch.object(duo,"WIN",False):
+            self.assertFalse(duo.launched_by_double_click())
+    def test_versions_match(self):
+        root=Path(duo.__file__).resolve().parent
+        desk=root/"desktop"
+        if not desk.is_dir():
+            self.skipTest("desktop/ not present")
+        found={"package.json":json.loads((desk/"package.json").read_text(encoding="utf-8"))["version"],
+               "tauri.conf.json":json.loads((desk/"src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
+               "Cargo.toml":re.search(r'(?m)^version = "([^"]+)"',(desk/"src-tauri/Cargo.toml").read_text(encoding="utf-8")).group(1)}
+        self.assertEqual(found,dict.fromkeys(found,duo.__version__))
 if __name__=="__main__":unittest.main()

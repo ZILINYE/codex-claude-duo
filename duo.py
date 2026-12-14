@@ -23,7 +23,7 @@ import time
 import unicodedata
 
 FROZEN = bool(getattr(sys, "frozen", False))
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 WIN = os.name == "nt"
 ROOT = Path(os.environ.get("DUO_HOME", Path.home() / ".atlas-duo")).expanduser().resolve()
 TOOLS = ROOT / "tools"
@@ -1163,10 +1163,27 @@ def doctor(install=False,login=False):
     ready(install,login)
     log("环境就绪。状态目录",ROOT)
 
+def launched_by_double_click():
+    """Windows: Explorer gave us a console of our own, so it closes as soon as we exit."""
+    if not WIN:
+        return False
+    try:
+        import ctypes
+        ids=(ctypes.c_uint*4)()
+        return ctypes.windll.kernel32.GetConsoleProcessList(ids,4)==1
+    except Exception:
+        return False
+
 def main():
     os.umask(0o077)
     if sys.argv[1:2]==["api"]:
         return api_main()
+    if len(sys.argv)==1 and launched_by_double_click():
+        build_parser().print_help()
+        print("\n这是 Duo 的命令行程序，需要在终端里带参数运行，例如 duo-core doctor。"
+              "\n想用窗口界面，请到 https://github.com/ZILINYE/codex-claude-duo/releases 下载并安装 Duo_<版本>_x64-setup.exe。")
+        input("\n按回车键关闭…")
+        return
     check_python()
     for stream in (sys.stdout,sys.stderr):
         if hasattr(stream,"reconfigure"):

@@ -69,4 +69,4 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
         with:
-          files: out/*
+          files: out/**/*
