@@ -552,15 +552,22 @@ def live(status):
     if not isinstance(status,dict) or status.get("state")!="running":
         return False
     pid=status.get("pid")
-    if not isinstance(pid,int) or pid<=0:
+    if type(pid) is not int or pid<=0:
         return False
-    if WIN:
-        return True  # os.kill would terminate the process on Windows
     try:
+        if WIN:  # os.kill(pid, 0) would terminate the process on Windows; ask read-only instead
+            import _winapi
+            if pid>0xffffffff:
+                return False
+            handle=_winapi.OpenProcess(_winapi.SYNCHRONIZE,False,pid)
+            try:
+                return _winapi.WaitForSingleObject(handle,0)==_winapi.WAIT_TIMEOUT
+            finally:
+                _winapi.CloseHandle(handle)
         os.kill(pid,0)
     except PermissionError:
         return True
-    except OSError:
+    except (OSError,OverflowError):
         return False
     return True
 
