@@ -59,7 +59,7 @@ Continue once you see both CLI versions, their sign-in status and the line confi
 
 ## 3. Verify the tool
 
-**Offline check**  Run the 54 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
+**Offline check**  Run the 55 simulated tests first. They use no model quota. The output should end with `OK`. On Windows replace `python3` with `py -3`.
 
 ```sh
 python3 -B test_duo.py -q
