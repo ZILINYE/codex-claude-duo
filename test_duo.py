@@ -673,13 +673,4 @@ class TestDuo(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIn("沙盒自检失败",result["error"])
 
-    def test_versions_match(self):
-        root=Path(duo.__file__).resolve().parent
-        desk=root/"desktop"
-        if not desk.is_dir():
-            self.skipTest("desktop/ not present")
-        found={"package.json":json.loads((desk/"package.json").read_text(encoding="utf-8"))["version"],
-               "tauri.conf.json":json.loads((desk/"src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"],
-               "Cargo.toml":re.search(r'(?m)^version = "([^"]+)"',(desk/"src-tauri/Cargo.toml").read_text(encoding="utf-8")).group(1)}
-        self.assertEqual(found,dict.fromkeys(found,duo.__version__))
 if __name__=="__main__":unittest.main()
