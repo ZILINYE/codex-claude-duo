@@ -721,6 +721,20 @@ class TestDuo(unittest.TestCase):
         self.call("chat-get",**p,code=2)
         self.assertEqual(duo.sql("SELECT id FROM messages WHERE session=?",(p["session"],)),[])
         self.assertEqual(self.call("chat-list",project=project),rows[:1])
+    def test_chat_title_length(self):
+        project=str(self.proj)
+        self.call("project-open",project=project)
+        title="需求"*40
+        row=self.call("chat-new",project=project,title="  "+title+"多余部分")
+        self.assertEqual(row["title"],title)
+        self.assertEqual(self.call("chat-get",project=project,session=row["id"])["title"],title)
+    def test_chat_title_leak(self):
+        project=str(self.proj)
+        self.call("project-open",project=project)
+        for prefix in ("","字"*75,"字"*80):
+            with self.subTest(length=len(prefix)),self.assertRaisesRegex(duo.Stop,"疑似密钥"):
+                duo.dispatch("chat-new",dict(project=project,title=prefix+"sk-"+"x"*24))
+        self.assertEqual(self.call("chat-list",project=project),[])
     def test_chat_send(self):
         p=self.chat()
         self.call("agent-save",id="deep",name="深",cli="claude",model="opus",effort="medium")

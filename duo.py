@@ -25,7 +25,7 @@ import time
 import unicodedata
 
 FROZEN = bool(getattr(sys, "frozen", False))
-__version__ = "2.0.0-alpha.1"
+__version__ = "2.0.0-alpha.2"
 WIN = os.name == "nt"
 ROOT = Path(os.environ.get("DUO_HOME", Path.home() / ".atlas-duo")).expanduser().resolve()
 TOOLS = ROOT / "tools"
@@ -1239,9 +1239,11 @@ def chat_card(raw):
 
 def chat_new(project,title):
     require(title is None or isinstance(title,str),"会话标题应为字符串。")
+    title=(title or "").strip() or "新需求"
+    require(not LEAK.search(title.encode()),"会话标题含疑似密钥，请先移除。")
+    title=title[:80]
     stamp=dt.datetime.now().astimezone().isoformat(timespec="microseconds")
     sid=secrets.token_hex(6)
-    title=(title or "").strip() or "新需求"
     sql("INSERT INTO sessions(id,project,title,state,created_at,updated_at) VALUES(?,?,?,'open',?,?)",
         (sid,str(project),title,stamp,stamp))
     return dict(id=sid,title=title,state="open",created_at=stamp)

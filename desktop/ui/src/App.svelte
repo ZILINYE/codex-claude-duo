@@ -3,6 +3,7 @@
   import { checkUpdate, autoUpdateEnabled } from "./lib/update.js";
   import Sidebar from "./components/Sidebar.svelte";
   import Notice from "./components/Notice.svelte";
+  import Chat from "./views/Chat.svelte";
   import Task from "./views/Task.svelte";
   import Run from "./views/Run.svelte";
   import History from "./views/History.svelte";
@@ -11,7 +12,7 @@
   import Agents from "./views/Agents.svelte";
   import Settings from "./views/Settings.svelte";
 
-  const VIEWS = { task: Task, run: Run, history: History, iterate: Iterate, config: Config, agents: Agents, settings: Settings };
+  const VIEWS = { chat: Chat, task: Task, run: Run, history: History, iterate: Iterate, config: Config, agents: Agents, settings: Settings };
   const View = $derived(VIEWS[app.view]);
 
   document.documentElement.dataset.theme = "dark";

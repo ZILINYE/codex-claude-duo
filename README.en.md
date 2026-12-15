@@ -160,7 +160,7 @@ Open the project directory with `project-open {project}` first. Both `duo api ca
 
 | Method and parameters | Result and behavior |
 | --- | --- |
-| `chat-new {project, title?}` | Returns `{id, title, state:"open", created_at}`. The default title is “新需求”. |
+| `chat-new {project, title?}` | Returns `{id, title, state:"open", created_at}`. The default title is “新需求”. Duo checks the full title for suspected secrets before keeping the first 80 characters. A suspected secret prevents creation. |
 | `chat-list {project}` | Returns sessions by creation time, newest first. Each entry contains `id, title, state, created_at, updated_at`. |
 | `chat-get {project, session}` | Returns those session fields plus `messages` in conversation order. Each message contains `id, role, text, card, created_at`. The card is `null` for a `user` message and the full structured response for an `assistant` message. |
 | `chat-send {project, session, text}` | Saves the user message, calls Claude and returns the new assistant message. If the call fails or the response is invalid, the user message stays in the conversation. |

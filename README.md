@@ -158,7 +158,7 @@ Codex 登录过期用 duo login codex。其他阶段中断可查看工作副本�
 
 | 方法与参数 | 返回值与行为 |
 | --- | --- |
-| `chat-new {project, title?}` | 返回 `{id, title, state:"open", created_at}`。标题默认为「新需求」。 |
+| `chat-new {project, title?}` | 返回 `{id, title, state:"open", created_at}`。标题默认为「新需求」。先检查完整标题，含疑似密钥时拒绝创建，否则最多保留前 80 个字符。 |
 | `chat-list {project}` | 按创建时间从新到旧返回会话数组，每项含 `id, title, state, created_at, updated_at`。 |
 | `chat-get {project, session}` | 返回上述会话字段和按发送顺序排列的 `messages`。每条消息含 `id, role, text, card, created_at`。`user` 的 `card` 为 `null`，`assistant` 的 `card` 为完整的结构化回复。 |
 | `chat-send {project, session, text}` | 先保存用户消息，再调用 Claude 并返回新助手消息。调用失败或回复无效时，用户消息仍保留。 |

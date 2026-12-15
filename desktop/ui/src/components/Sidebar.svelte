@@ -5,7 +5,7 @@
   import Logo from "./Logo.svelte";
 
   const NAV = [
-    ["task", "任务"], ["run", "运行"], ["history", "历史"], ["iterate", "版本迭代"],
+    ["chat", "需求"], ["task", "任务"], ["run", "运行"], ["history", "历史"], ["iterate", "版本迭代"],
     ["config", "项目配置"], ["agents", "Agent"], ["settings", "设置"],
   ];
   let picking = $state(false);

@@ -33,6 +33,7 @@ Duo 桌面版是 Tauri 2 窗口加上打包好的 duo-core（不需要安装 Pyt
 
 | 页面 | 做什么 |
 |---|---|
+| 需求 | 默认打开此页。与 Claude 对话，点选问题逐条回答。确认规格卡后可以写入任务，或写入并开始运行。继续追问并再次确认会覆盖原任务。 |
 | 任务 | 编写任务（`.duo/TASK.md`）和项目记忆（`.duo/MEMORY.md`）。项目记忆每一轮都会发给两个 agent 作为背景，最多 8000 字节。 |
 | 运行 | 显示 Codex 与 Claude 的「双星」轨道：正在工作的一方会亮起光环，交接时有一束光从一方飞向另一方，通过时两个圆环合成一个。下方是每一轮的阶段条和两侧的实时动作。 |
 | 历史 | 查看审查意见和差异，确认后写回，也可以续审中断的运行。 |
@@ -99,6 +100,7 @@ You still need Codex and Claude Code installed and signed in. Run `duo-core setu
 
 **Pages**
 
+- **Requirements** (需求) opens by default. Discuss the task with Claude and select questions to answer them individually. Confirm the specification to save the task or save and start a run. You can keep chatting and confirm a revised specification to replace the task.
 - **Task**: edit the task and the project memory (`.duo/MEMORY.md`). The memory is sent to both agents every round.
 - **Run**: shows Codex and Claude as a binary star. The busy one glows, each hand-off sends a beam of light between them, and a pass merges the two rings. Under it are the stage bars for each round and the live activity of each side.
 - **History**: shows the review and the diff. You can write back from here, or resume an interrupted review.

@@ -2,12 +2,12 @@
 import { call, startJob, stopJob, listen, ask, pickFolder, initialProject, isBusy, stateDir, RUNID } from "./core.js";
 
 export const app = $state({
-  view: "task",
+  view: "chat",
   version: "", frozen: true, stateDir: "",
   projects: [], project: null,          // project = {path, name, ...}
   config: null, task: "", memory: "", initialized: false, dirty: false,
   agents: [],
-  job: null, output: [], runId: null, events: [], status: null,
+  job: null, starting: false, output: [], runId: null, events: [], status: null,
   notice: null,                          // {text, kind}
   env: { state: "idle", text: "检查环境", detail: "" },
   update: null,                          // {version, notes, progress, state}
@@ -78,11 +78,26 @@ export async function runJob(args, job) {
 }
 
 export async function startRun(autoApply) {
-  if (!(await saveProject({ quiet: true }))) return;
-  resetLive();
-  const args = ["run", app.project.path];
-  if (autoApply) args.push("--apply");
-  if (await runJob(args, "run")) { notice(null); go("run"); }
+  const project = app.project;
+  if (!project || app.starting || app.job) return;
+  app.starting = true;
+  try {
+    // Git is optional for running a task.
+    const git = await call("git-status", { project: project.path }).catch(() => null);
+    if (app.project !== project) return;
+    if (git?.repo && git.branch === git.base) {
+      const run = await ask(`当前在 ${git.base} 分支。建议先到「版本迭代」新建开发分支，再运行。仍要在 ${git.base} 上运行吗？`,
+        { title: "开始运行", kind: "warning", okLabel: "仍要运行", cancelLabel: "去新建分支" });
+      if (app.project !== project) return;
+      if (!run) { go("iterate"); return; }
+    }
+    if (app.job || !(await saveProject({ quiet: true })) || app.project !== project) return;
+    resetLive();
+    const args = ["run", project.path];
+    if (autoApply) args.push("--apply");
+    if (await runJob(args, "run")) { notice(null); go("run"); }
+  } catch (e) { notice(e); }
+  finally { app.starting = false; }
 }
 
 export async function stopRun() {
