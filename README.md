@@ -152,6 +152,23 @@ Codex 登录过期用 duo login codex。其他阶段中断可查看工作副本�
 
 `duo serve` 是桌面版使用的常驻服务。它逐行读取 `{"id":1,"method":"agents","params":{}}` 这样的请求，返回 `{"id":1,"result":…}` 或 `{"id":1,"error":"原因"}`。发送 `watch` 后，所监视运行的新事件和状态变化会以 `{"event":"run-event"|"run-status",…}` 推送。
 
+#### 对话式提需求
+
+先用 `project-open {project}` 打开项目目录。以下方法可通过 `duo api call` 或 `duo serve` 调用。`project` 是目录路径，`session` 是该项目的会话 ID。会话和消息保存在本机的 `duo.db` 中。
+
+| 方法与参数 | 返回值与行为 |
+| --- | --- |
+| `chat-new {project, title?}` | 返回 `{id, title, state:"open", created_at}`。标题默认为「新需求」。 |
+| `chat-list {project}` | 按创建时间从新到旧返回会话数组，每项含 `id, title, state, created_at, updated_at`。 |
+| `chat-get {project, session}` | 返回上述会话字段和按发送顺序排列的 `messages`。每条消息含 `id, role, text, card, created_at`。`user` 的 `card` 为 `null`，`assistant` 的 `card` 为完整的结构化回复。 |
+| `chat-send {project, session, text}` | 先保存用户消息，再调用 Claude 并返回新助手消息。调用失败或回复无效时，用户消息仍保留。 |
+| `chat-accept {project, session}` | 将最后一张 `ready=true` 且带 `spec` 的规格卡写入 `.duo` 内的任务文件（默认 `TASK.md`），状态改为 `accepted`，返回 `{task}`，内容为 Markdown。没有可用卡片时返回错误。确认后仍需单独启动运行。 |
+| `chat-delete {project, session}` | 删除该会话及其全部消息，返回 `{"ok":true}`。 |
+
+`card` 包含 `reply`（中文回复，最多 2000 字）、`questions`（最多 5 个问题）、`ready` 和 `spec`。准备就绪时问题列表为空，`spec` 必须包含 `title, goal, changes, acceptance, out_of_scope`，后三项为字符串数组。澄清期间 `spec` 可以为 `null`。
+
+每条用户消息最多 8000 个 UTF-8 字节，含疑似密钥时拒绝保存。每个会话最多 40 条消息，发送时要为双方各留一条。Claude 收到对话历史、项目记忆、当前任务和按运行时排除规则筛选的最多 400 个相对文件路径。历史超过 60000 字节时，发送前从最早的整条消息开始截去，本地记录保留。
+
 ### Agent 配置档与项目记忆
 
 - Agent 配置档保存在 `~/.atlas-duo/duo.db`，所有项目共用。每个配置档包含命令行工具（codex 或 claude）、模型和推理强度。内置 `codex` 与 `claude` 两个配置档，可以修改，不能删除。

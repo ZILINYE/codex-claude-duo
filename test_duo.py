@@ -685,6 +685,162 @@ class TestDuo(unittest.TestCase):
             self.assertFalse(duo.launched_by_double_click())
     def call(self,method,code=0,**params):
         return self.api("call",method,data=params,code=code)
+    def chat(self):
+        project=str(self.proj)
+        self.call("project-open",project=project)
+        session=self.call("chat-new",project=project)["id"]
+        return dict(project=project,session=session)
+    def card(self,title="导出清单"):
+        return dict(reply="请确认规格",questions=[],ready=True,
+                    spec=dict(title=title,goal="便于对账",changes=["添加导出按钮"],
+                              acceptance=["能打开 CSV"],out_of_scope=["不改登录"]))
+    def mock_chat(self,*cards):
+        def response(card):
+            if isinstance(card,Exception):
+                return card
+            raw='{"type":"system"}\n'+json.dumps(dict(type="result",structured_output=card),ensure_ascii=False)
+            return 0,raw,raw
+        self.stack.enter_context(patch.object(duo,"prepare_environment"))
+        self.stack.enter_context(patch.object(duo,"command",return_value=["claude"]))
+        return self.stack.enter_context(patch.object(duo,"call",side_effect=[response(c) for c in cards]))
+    def test_chat_sessions(self):
+        project=str(self.proj)
+        self.call("chat-new",project=project,code=2)
+        p=self.chat()
+        self.assertRegex(p["session"],r"^[a-f0-9]{12}$")
+        first=self.call("chat-get",**p)
+        self.assertEqual((first["title"],first["state"],first["messages"]),("新需求","open",[]))
+        second=self.call("chat-new",project=project,title="报表")
+        self.assertEqual(set(second),{"id","title","state","created_at"})
+        self.assertEqual(second["title"],"报表")
+        rows=self.call("chat-list",project=project)
+        self.assertEqual(rows,[dict(second,updated_at=second["created_at"]),{k:v for k,v in first.items() if k!="messages"}])
+        self.mock_chat(self.card())
+        self.call("chat-send",**p,text="导出")
+        self.assertEqual(self.call("chat-delete",**p),{"ok":True})
+        self.call("chat-get",**p,code=2)
+        self.assertEqual(duo.sql("SELECT id FROM messages WHERE session=?",(p["session"],)),[])
+        self.assertEqual(self.call("chat-list",project=project),rows[:1])
+    def test_chat_send(self):
+        p=self.chat()
+        self.call("agent-save",id="deep",name="深",cli="claude",model="opus",effort="medium")
+        cfg=dict(claude_model="custom",effort="low",timeout=17,exclude=["Hidden"])
+        self.call("config-set",project=p["project"],config=cfg,memory="项目记忆",task="原任务")
+        for name in ("hidden",".env","credentials.txt"):
+            (self.proj/name).write_text("ignored")
+        ask=dict(reply="请补充",questions=["导出格式？"],ready=False,spec=None)
+        calls=self.mock_chat(ask,self.card(),self.card())
+        a=self.call("chat-send",**p,text="导出清单")
+        self.call("config-set",project=p["project"],config=dict(cfg,reviewer="deep"))
+        b=self.call("chat-send",**p,text="CSV")
+        messages=self.call("chat-get",**p)["messages"]
+        self.assertEqual([(m["role"],m["text"],m["card"]) for m in messages],
+                         [("user","导出清单",None),("assistant",ask["reply"],ask),
+                          ("user","CSV",None),("assistant",b["text"],self.card())])
+        self.assertEqual(messages[1::2],[a,b])
+        self.assertEqual([m["id"] for m in messages],sorted(m["id"] for m in messages))
+        for call,model,effort in zip(calls.call_args_list,["custom","opus"],["low","medium"]):
+            cmd,cwd,timeout,prompt=call.args
+            self.assertEqual(cmd[:-1],["claude","-p","--safe-mode","--model",model,"--effort",effort,
+                "--permission-mode","dontAsk","--tools","","--disallowedTools","mcp__*","--strict-mcp-config",
+                "--no-session-persistence","--output-format","stream-json","--verbose","--json-schema"])
+            self.assertEqual(json.loads(cmd[-1]),duo.CHAT_SCHEMA)
+            self.assertEqual(timeout,17)
+            self.assertFalse(cwd.is_relative_to(self.proj))
+            self.assertTrue(prompt.startswith(duo.CHAT_PROMPT))
+            context=json.loads(prompt[len(duo.CHAT_PROMPT):])
+            self.assertEqual((context["files"],context["memory"],context["task"]),(["note.md"],"项目记忆","原任务"))
+            self.assertNotIn("original",prompt)
+        for text in ("导出清单","导出格式？","CSV"):
+            self.assertIn(text,prompt)
+        paths=[f"docs/{i}.md" for i in range(401)]
+        with patch.object(duo,"project_files",return_value=((s,self.proj/s,0) for s in paths)):
+            self.call("chat-send",**p,text="继续")
+        context=json.loads(calls.call_args.args[3][len(duo.CHAT_PROMPT):])
+        self.assertEqual(context["files"],paths[:400])
+    def test_chat_invalid_reply(self):
+        p=self.chat()
+        card=self.card()
+        bad=[None,{},dict(card,spec=None),dict(card,questions=["还需确认？"]),dict(card,ready=1),
+             dict(card,reply="字"*2001),dict(card,ready=False,questions=["?"]*6),dict(card,questions=[1],ready=False),
+             dict(card,spec={"title":"缺少字段"}),dict(card,spec=dict(card["spec"],changes=[False])),
+             dict(card,extra=True),duo.Stop("timeout")]
+        self.mock_chat(*bad)
+        for i in range(len(bad)):
+            with self.subTest(i=i),self.assertRaisesRegex(duo.Stop,"Claude 没有给出有效回复"):
+                duo.dispatch("chat-send",dict(p,text=str(i)))
+        self.assertEqual([(m["role"],m["text"]) for m in self.call("chat-get",**p)["messages"]],
+                         [("user",str(i)) for i in range(len(bad))])
+        self.call("chat-accept",**p,code=2)
+    def test_chat_limits_and_ownership(self):
+        p=self.chat()
+        other=self.r/"other"
+        other.mkdir()
+        self.call("project-open",project=str(other))
+        self.assertEqual(self.call("chat-list",project=str(other)),[])
+        calls=self.mock_chat(self.card())
+        for method in ("chat-get","chat-send","chat-accept","chat-delete"):
+            self.call(method,project=str(other),session=p["session"],text="x",code=2)
+        for text in ("字"*2667,"sk-"+"x"*25):
+            self.call("chat-send",**p,text=text,code=2)
+        self.assertEqual(self.call("chat-get",**p)["messages"],[])
+        with contextlib.closing(duo.db()) as con,con:
+            con.executemany("INSERT INTO messages(project,session,role,text,created_at) VALUES(?,?,'user','x',?)",
+                            [(p["project"],p["session"],duo.now())]*38)
+        calls.assert_not_called()
+        self.call("chat-send",**p,text="a"*8000)
+        self.call("chat-send",**p,text="x",code=2)
+        self.assertEqual(len(self.call("chat-get",**p)["messages"]),40)
+        calls.assert_called_once()
+        self.call("project-forget",project=p["project"])
+        self.call("chat-get",**p,code=2)
+    def test_chat_history(self):
+        p=self.chat()
+        calls=self.mock_chat(*[duo.Stop("offline")]*8)
+        for i in range(8):
+            self.call("chat-send",**p,text=f"消息{i}"+"字"*2600,code=2)
+        prompt=calls.call_args.args[3]
+        self.assertNotIn("消息0",prompt)
+        for i in range(1,8):
+            self.assertIn(f"消息{i}",prompt)
+        history=json.loads(prompt[len(duo.CHAT_PROMPT):])["history"]
+        self.assertLessEqual(len(json.dumps(history,ensure_ascii=False,separators=(",",":")).encode()),60000)
+        self.assertEqual(len(self.call("chat-get",**p)["messages"]),8)
+    def test_chat_accept(self):
+        p=self.chat()
+        cfg=dict(task_file="tasks/需求.md",check=["@python"])
+        self.call("config-set",project=p["project"],config=cfg,task="旧任务")
+        self.mock_chat(self.card("旧卡"),self.card("新卡\r\n第二行"),
+                       dict(reply="再确认",questions=["还有吗？"],ready=False,spec=None))
+        for text in ("导出","调整","还有"):
+            self.call("chat-send",**p,text=text)
+        task=self.call("chat-accept",**p)["task"]
+        self.assertEqual((self.proj/".duo"/cfg["task_file"]).read_bytes(),task.encode())
+        self.assertNotIn("\r",task)
+        self.assertNotIn("旧卡",task)
+        for s in ("# 新卡","目标","便于对账","改动","添加导出按钮","验收","能打开 CSV","不做的事","不改登录"):
+            self.assertIn(s,task)
+        self.assertEqual(self.call("chat-get",**p)["state"],"accepted")
+        self.assertEqual(duo.read(self.proj/".duo/config.json"),cfg)
+    def test_chat_task_paths(self):
+        p=self.chat()
+        self.mock_chat(self.card())
+        self.call("chat-send",**p,text="导出")
+        for path in ("../note.md",str(self.old),"config.json"):
+            cfg=dict(task_file=path)
+            self.call("config-set",project=p["project"],config=cfg)
+            self.call("chat-accept",**p,code=2)
+            self.assertEqual(duo.read(self.proj/".duo/config.json"),cfg)
+            self.assertEqual(self.old.read_bytes(),b"original")
+            self.assertEqual(self.call("chat-get",**p)["state"],"open")
+    def test_chat_serve(self):
+        p=self.chat()
+        req=dict(id=42,method="chat-list",params=dict(project=p["project"]))
+        out=io.StringIO()
+        with patch.object(duo,"prepare_environment"):
+            duo.serve(io.BytesIO(json.dumps(req).encode()),out)
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1]),
+                         dict(id=42,result=self.call("chat-list",project=p["project"])))
     def test_agents(self):
         rows=self.call("agents")
         self.assertEqual({r["id"]:(r["cli"],r["builtin"]) for r in rows},{"codex":("codex",1),"claude":("claude",1)})
