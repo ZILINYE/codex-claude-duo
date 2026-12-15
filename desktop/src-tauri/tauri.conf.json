@@ -40,7 +40,10 @@
     "resources": {
       "../../dist/duo-core/": "duo-core/"
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "-"
+    }
   },
   "plugins": {
     "updater": {
