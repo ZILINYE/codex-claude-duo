@@ -44,7 +44,7 @@
     {#if app.dirty}<span class="hint">有未保存的修改</span>{/if}
     <label class="check"><input type="checkbox" bind:checked={autoApply}/> 通过后自动写回</label>
     <button onclick={() => saveProject()}>保存</button>
-    <button class="primary" disabled={!!app.job} onclick={() => startRun(autoApply)}>{app.job ? "运行中…" : "开始运行"}</button>
+    <button class="primary" disabled={!!app.job || app.starting} onclick={() => startRun(autoApply)}>{app.job ? "运行中…" : "开始运行"}</button>
   </div>
 {/if}
 

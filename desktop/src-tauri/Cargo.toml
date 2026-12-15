@@ -1,6 +1,6 @@
 [package]
 name = "duo-desktop"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 description = "Duo desktop: Codex implements, Claude reviews"
 edition = "2021"
 license = "MIT"
