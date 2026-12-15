@@ -17,7 +17,7 @@ Duo 桌面版是 Tauri 2 窗口加上打包好的 duo-core（不需要安装 Pyt
 - macOS：`.dmg`
 - Linux：`.AppImage` 或 `.deb`
 
-安装包目前没有代码签名。Windows 可能弹出 SmartScreen 提示，点「更多信息 → 仍要运行」。macOS 首次打开时请右键选择「打开」。
+安装包目前没有代码签名。Windows 可能弹出 SmartScreen 提示，点「更多信息 → 仍要运行」。macOS 的安装包只有临时签名（ad-hoc），首次打开时请右键选择「打开」；如果提示「已损坏」，在终端运行 `xattr -dr com.apple.quarantine /Applications/Duo.app`。
 
 从 2.0 起，应用内可以直接更新，不用重新下载安装包：
 
@@ -87,7 +87,7 @@ The interface text is in Chinese.
 - macOS: `.dmg`
 - Linux: `.AppImage` or `.deb`
 
-Builds are not code-signed yet. On Windows, choose "More info → Run anyway" in SmartScreen. On macOS, right-click the app and choose Open the first time.
+Builds are not code-signed yet. On Windows, choose "More info → Run anyway" in SmartScreen. The macOS app is only ad-hoc signed: right-click it and choose Open the first time. If macOS says it is damaged, run `xattr -dr com.apple.quarantine /Applications/Duo.app` in Terminal.
 
 **Update in place.** From 2.0 the app updates itself:
 
