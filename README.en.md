@@ -154,6 +154,23 @@ If Codex's sign-in expires, run `duo login codex`. For other interruptions, insp
 
 `duo serve` is the long-running service the desktop app uses. It reads one request per line, such as `{"id":1,"method":"agents","params":{}}`. It answers with `{"id":1,"result":…}` or `{"id":1,"error":"reason"}`. After `watch`, it pushes new events and status changes of that run as `{"event":"run-event"|"run-status",…}`.
 
+#### Drafting requirements in a conversation
+
+Open the project directory with `project-open {project}` first. Both `duo api call` and `duo serve` support the methods below. Pass the directory path as `project` and a session ID from that project as `session`. Duo stores sessions and messages locally in `duo.db`.
+
+| Method and parameters | Result and behavior |
+| --- | --- |
+| `chat-new {project, title?}` | Returns `{id, title, state:"open", created_at}`. The default title is “新需求”. |
+| `chat-list {project}` | Returns sessions by creation time, newest first. Each entry contains `id, title, state, created_at, updated_at`. |
+| `chat-get {project, session}` | Returns those session fields plus `messages` in conversation order. Each message contains `id, role, text, card, created_at`. The card is `null` for a `user` message and the full structured response for an `assistant` message. |
+| `chat-send {project, session, text}` | Saves the user message, calls Claude and returns the new assistant message. If the call fails or the response is invalid, the user message stays in the conversation. |
+| `chat-accept {project, session}` | Writes the latest card with `ready=true` and a `spec` to the task file inside `.duo` (default `TASK.md`), marks the session `accepted` and returns the Markdown in `{task}`. Fails if no card qualifies. Start the run separately. |
+| `chat-delete {project, session}` | Deletes the session and all its messages. Returns `{"ok":true}`. |
+
+The `card` contains `reply` (in Chinese, up to 2000 characters), `questions` (up to five), `ready` and `spec`. When ready, the question list must be empty and the spec must include `title, goal, changes, acceptance, out_of_scope`. The last three fields are arrays of strings. During clarification, `spec` may be `null`.
+
+Duo rejects user messages over 8000 UTF-8 bytes or containing suspected secrets. Each session holds up to 40 messages and each send requires room for both messages. Claude receives the history, project memory, current task and up to 400 relative file paths filtered by the same exclusions as a run. If the history exceeds 60000 bytes, Duo omits the oldest whole messages from the prompt and keeps them locally.
+
 ### Agent profiles and project memory
 
 - Agent profiles are stored in `~/.atlas-duo/duo.db` and shared by all projects. Each profile names a CLI (codex or claude), a model and an effort. The built-in `codex` and `claude` profiles can be edited but not deleted.
